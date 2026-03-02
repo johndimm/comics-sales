@@ -349,6 +349,54 @@ def fetch_items(token: str, query: str, limit: int = 50, sold_only: bool = True)
     return payload.get("itemSummaries", [])
 
 
+def get_own_seller_markers() -> set[str]:
+    """Best-effort set of seller identifiers used to filter out our own listings from comps."""
+    out = set()
+
+    # Optional explicit override in .env (recommended)
+    explicit = (os.getenv("EBAY_SELLER_USERNAME") or "").strip().lower()
+    if explicit:
+        out.add(explicit)
+
+    # Best-effort identity lookup from eBay Commerce Identity API
+    try:
+        token = get_oauth_token()
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
+        r = requests.get(f"{api_base()}/commerce/identity/v1/user/", headers=headers, timeout=20)
+        if r.status_code == 200:
+            data = r.json()
+            for k in ("username", "userId", "userName"):
+                v = (data.get(k) or "").strip().lower()
+                if v:
+                    out.add(v)
+    except Exception:
+        pass
+
+    return out
+
+
+def is_own_listing(item: Dict[str, Any], own_markers: set[str]) -> bool:
+    if not own_markers:
+        return False
+
+    seller = item.get("seller") or {}
+    candidates = [
+        seller.get("username"),
+        seller.get("userId"),
+        seller.get("userName"),
+        item.get("sellerUsername"),
+    ]
+    for c in candidates:
+        if c and str(c).strip().lower() in own_markers:
+            return True
+
+    return False
+
+
 def get_targets(max_targets: Optional[int]):
     conn = get_conn()
     rows = conn.execute(
@@ -371,6 +419,7 @@ def get_targets(max_targets: Optional[int]):
 
 def upsert_api_comps(limit: int = 50, max_targets: Optional[int] = None, min_score: float = 0.45, include_active: bool = False):
     token = get_oauth_token()
+    own_markers = get_own_seller_markers()
     targets = get_targets(max_targets)
 
     conn = get_conn()
@@ -386,6 +435,9 @@ def upsert_api_comps(limit: int = 50, max_targets: Optional[int] = None, min_sco
 
         def store_item(item, listing_type: str, q: str):
             nonlocal kept, inserted
+            if is_own_listing(item, own_markers):
+                return
+
             comp_title = item.get("title") or ""
             if not strict_title_issue_match(t["title"], t["issue"], t["year"], comp_title):
                 return

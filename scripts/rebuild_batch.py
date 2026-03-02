@@ -16,12 +16,15 @@ from scripts.fetch_ebay_comps import (
     strict_title_issue_match,
     parse_grade_signals,
     similarity_score,
+    get_own_seller_markers,
+    is_own_listing,
 )
 
 
 def run(start: int, count: int, limit: int, min_score: float, include_active: bool):
     targets = get_targets(None)[start:start+count]
     token = get_oauth_token()
+    own_markers = get_own_seller_markers()
     conn = get_conn()
     ensure_market_comp_columns(conn)
     cur = conn.cursor()
@@ -39,6 +42,9 @@ def run(start: int, count: int, limit: int, min_score: float, include_active: bo
                 except Exception:
                     continue
                 for item in items:
+                    if is_own_listing(item, own_markers):
+                        continue
+
                     comp_title = item.get('title') or ''
                     if not strict_title_issue_match(t['title'], t['issue'], t['year'], comp_title):
                         continue

@@ -61,6 +61,7 @@ python scripts/test_ebay_auth.py
 
 By default it uses Sandbox (`EBAY_ENV=sandbox`).
 Set `EBAY_ENV=production` when you switch to live credentials.
+Set `EBAY_SELLER_USERNAME=<your-ebay-handle>` to exclude your own listings from comp ingestion.
 
 ### Pull similar-grade sold comps from eBay API
 
