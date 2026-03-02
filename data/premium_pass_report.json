@@ -1,0 +1,43 @@
+{
+  "targets": [
+    {
+      "title": "Fantastic Four",
+      "issue": "56",
+      "grade_numeric": 7.5,
+      "cgc_cert": "yes",
+      "market_price": 183.29,
+      "premium_price": 210.78,
+      "confidence": "high",
+      "basis_count": 12,
+      "active_count": 16
+    },
+    {
+      "title": "Mighty Thor",
+      "issue": "134",
+      "grade_numeric": 5.5,
+      "cgc_cert": "yes",
+      "market_price": 199.0,
+      "premium_price": 228.85,
+      "confidence": "high",
+      "basis_count": 42,
+      "active_count": 20
+    },
+    {
+      "title": "X-Men",
+      "issue": "23",
+      "grade_numeric": 5.0,
+      "cgc_cert": "yes",
+      "market_price": 128.83,
+      "premium_price": 148.15,
+      "confidence": "high",
+      "basis_count": 18,
+      "active_count": 20
+    }
+  ],
+  "queues": {
+    "unsold_slabs_total": 30,
+    "unsold_raw_community_total": 46,
+    "unsold_raw_needs_community_grade": 388,
+    "slabs_missing_cgc_photos": 24
+  }
+}
