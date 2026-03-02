@@ -18,6 +18,7 @@ from scripts.fetch_ebay_comps import (
     similarity_score,
     get_own_seller_markers,
     is_own_listing,
+    is_likely_sold_item,
 )
 
 
@@ -43,6 +44,8 @@ def run(start: int, count: int, limit: int, min_score: float, include_active: bo
                     continue
                 for item in items:
                     if is_own_listing(item, own_markers):
+                        continue
+                    if listing_type == 'active' and is_likely_sold_item(item):
                         continue
 
                     comp_title = item.get('title') or ''

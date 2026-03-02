@@ -23,7 +23,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, Dict, Any
 
 import requests
@@ -397,6 +397,20 @@ def is_own_listing(item: Dict[str, Any], own_markers: set[str]) -> bool:
     return False
 
 
+def is_likely_sold_item(item: Dict[str, Any]) -> bool:
+    """Best-effort guard for active-mode fetches that still return ended/sold rows."""
+    end_date = item.get("itemEndDate")
+    if not end_date:
+        return False
+    try:
+        dt = datetime.fromisoformat(str(end_date).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt <= datetime.now(timezone.utc)
+    except Exception:
+        return False
+
+
 def get_targets(max_targets: Optional[int]):
     conn = get_conn()
     rows = conn.execute(
@@ -436,6 +450,8 @@ def upsert_api_comps(limit: int = 50, max_targets: Optional[int] = None, min_sco
         def store_item(item, listing_type: str, q: str):
             nonlocal kept, inserted
             if is_own_listing(item, own_markers):
+                return
+            if listing_type == "active" and is_likely_sold_item(item):
                 return
 
             comp_title = item.get("title") or ""
