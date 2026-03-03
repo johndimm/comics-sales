@@ -174,11 +174,17 @@ def parse_bulk_sales_text(block: str):
         'jul': '07', 'aug': '08', 'sep': '09', 'oct': '10', 'nov': '11', 'dec': '12'
     }
 
-    for ln in (block or "").splitlines():
-        line = ln.strip()
-        if not line:
-            continue
+    text = (block or '').strip()
+    if not text:
+        return rows
 
+    # If the paste is one long line, split into logical sales chunks by platform markers.
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if len(lines) <= 2 and text.count('$') >= 3:
+        chunks = re.split(r'(?=(?:eBay|Shortboxed|Third Party)\s*[\-–])', text, flags=re.I)
+        lines = [c.strip() for c in chunks if c and '$' in c]
+
+    for line in lines:
         price_vals = re.findall(r"\$\s*([\d,]+(?:\.\d{1,2})?)", line)
         if not price_vals:
             continue
@@ -199,7 +205,6 @@ def parse_bulk_sales_text(block: str):
                     yy = "20" + yy
                 sold_date = f"{yy}-{mm}-{dd}"
         else:
-            # e.g. "Dec 14, 2025"
             dm2 = re.search(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})(?:,)?\s+(\d{4})\b", line, re.I)
             if dm2:
                 mon = month_map.get(dm2.group(1).lower()[:3])
@@ -230,6 +235,7 @@ def ensure_manual_stage_table(conn):
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           comic_id INTEGER NOT NULL,
           source TEXT NOT NULL,
+          platform TEXT,
           listing_type TEXT NOT NULL,
           grade_company TEXT,
           grade_numeric REAL,
@@ -240,12 +246,22 @@ def ensure_manual_stage_table(conn):
         )
         """
     )
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(manual_comp_stage)").fetchall()}
+    if "platform" not in cols:
+        conn.execute("ALTER TABLE manual_comp_stage ADD COLUMN platform TEXT")
+
+    mcols = {r[1] for r in conn.execute("PRAGMA table_info(market_comps)").fetchall()}
+    if "platform" not in mcols:
+        conn.execute("ALTER TABLE market_comps ADD COLUMN platform TEXT")
+        conn.execute("UPDATE market_comps SET platform=source WHERE platform IS NULL OR trim(platform)=''")
+
     conn.execute(
         """
         CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_stage_dedupe
         ON manual_comp_stage(
           comic_id,
           lower(source),
+          lower(coalesce(platform,'')),
           listing_type,
           round(price,2),
           coalesce(sold_date,''),
@@ -831,6 +847,7 @@ def comic_evidence(comic_id: int):
           mc.match_score,
           mc.url,
           mc.source,
+          mc.platform,
           mc.listing_type
         FROM price_suggestion_evidence pse
         JOIN market_comps mc ON mc.id = pse.comp_id
@@ -857,6 +874,7 @@ def comic_evidence(comic_id: int):
             mc.match_score,
             mc.url,
             mc.source,
+            mc.platform,
             mc.listing_type,
             ROW_NUMBER() OVER (
               PARTITION BY
@@ -872,7 +890,7 @@ def comic_evidence(comic_id: int):
             AND mc.listing_type = 'active'
         )
         SELECT comp_id, title, issue, price, shipping, sold_date, grade_numeric,
-               grade_company, is_raw, is_signed, match_score, url, source, listing_type
+               grade_company, is_raw, is_signed, match_score, url, source, platform, listing_type
         FROM ranked
         WHERE rn = 1
         ORDER BY COALESCE(match_score,0) DESC, comp_id DESC
@@ -1072,6 +1090,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         <tr id='sold-row-{e.get('comp_id')}' data-comp-id='{e.get('comp_id')}' data-source='{escape((e.get('source') or '').lower())}' data-grade='{e.get('grade_numeric') if e.get('grade_numeric') is not None else ''}' data-price='{e.get('price') if e.get('price') is not None else ''}' data-date='{escape(e.get('sold_date') or '')}'>
           <td>{e.get('rank') or ''}</td>
           <td>{escape(e.get('source') or '')}</td>
+          <td>{escape(e.get('platform') or '')}</td>
           <td>{title}</td>
           <td>{fmt_money(e.get('price'))}</td>
           <td>{fmt_money(e.get('shipping'))}</td>
@@ -1087,7 +1106,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         """
 
     if not sold_rows_html:
-        sold_rows_html = "<tr><td colspan='13'>No sold evidence rows yet for this comic.</td></tr>"
+        sold_rows_html = "<tr><td colspan='14'>No sold evidence rows yet for this comic.</td></tr>"
 
     active_rows_html = ""
     for e in active_evidence:
@@ -1100,6 +1119,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         active_rows_html += f"""
         <tr id='active-row-{e.get('comp_id')}' data-comp-id='{e.get('comp_id')}' data-source='{escape((e.get('source') or '').lower())}' data-grade='{e.get('grade_numeric') if e.get('grade_numeric') is not None else ''}'>
           <td>{escape(e.get('source') or '')}</td>
+          <td>{escape(e.get('platform') or '')}</td>
           <td>{title}</td>
           <td>{fmt_money(e.get('price'))}</td>
           <td>{fmt_money(e.get('shipping'))}</td>
@@ -1114,7 +1134,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         </tr>
         """
     if not active_rows_html:
-        active_rows_html = "<tr><td colspan='12'>No active/offer rows yet.</td></tr>"
+        active_rows_html = "<tr><td colspan='13'>No active/offer rows yet.</td></tr>"
 
     sold_chart = render_chart(sold_evidence, c.get("grade_numeric"), c.get("market_price"), "#1d4ed8", "Sold comps curve", "sold")
     active_chart = render_chart(active_evidence, c.get("grade_numeric"), c.get("active_anchor_price"), "#b45309", "Active/offer curve", "active")
@@ -1123,7 +1143,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
     ensure_manual_stage_table(conn2)
     staged = conn2.execute(
         """
-        SELECT id, source, listing_type, price, sold_date, grade_numeric, grade_company, raw_line
+        SELECT id, source, platform, listing_type, price, sold_date, grade_numeric, grade_company, raw_line
         FROM manual_comp_stage
         WHERE comic_id=?
         ORDER BY id DESC
@@ -1142,6 +1162,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
     for s in staged:
         k = (
             (s['source'] or '').lower(),
+            (s['platform'] or '').lower(),
             s['listing_type'] or '',
             round(float(s['price'] or 0), 2),
             s['sold_date'] or '',
@@ -1152,9 +1173,9 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             continue
         seen_stage.add(k)
         staged_unique_count += 1
-        staged_rows_html += f"<tr><td>{escape(s['source'] or '')}</td><td>{escape(s['listing_type'] or '')}</td><td>{fmt_money(s['price'])}</td><td>{escape(s['sold_date'] or '')}</td><td>{s['grade_numeric'] or ''}</td><td>{escape(s['grade_company'] or '')}</td><td>{escape((s['raw_line'] or '')[:200])}</td></tr>"
+        staged_rows_html += f"<tr><td>{escape(s['source'] or '')}</td><td>{escape(s['platform'] or '')}</td><td>{escape(s['listing_type'] or '')}</td><td>{fmt_money(s['price'])}</td><td>{escape(s['sold_date'] or '')}</td><td>{s['grade_numeric'] or ''}</td><td>{escape(s['grade_company'] or '')}</td><td>{escape((s['raw_line'] or '')[:200])}</td></tr>"
     if not staged_rows_html:
-        staged_rows_html = "<tr><td colspan='7'>No staged imports yet for this comic.</td></tr>"
+        staged_rows_html = "<tr><td colspan='8'>No staged imports yet for this comic.</td></tr>"
 
     return f"""
     <html><head><title>FMV Evidence - {escape(c.get('title') or '')} #{escape(str(c.get('issue') or ''))}</title>
@@ -1248,7 +1269,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
 
         <div style='margin-top:10px;'><b>Staged rows (not merged yet)</b></div>
         <table style='margin-top:6px; width:100%; border-collapse:collapse;'>
-          <thead><tr><th>Platform</th><th>Type</th><th>Price</th><th>Date</th><th>Grade</th><th>Company</th><th>Raw line</th></tr></thead>
+          <thead><tr><th>Source</th><th>Platform</th><th>Type</th><th>Price</th><th>Date</th><th>Grade</th><th>Company</th><th>Raw line</th></tr></thead>
           <tbody>{staged_rows_html}</tbody>
         </table>
 
@@ -1290,7 +1311,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
       <div class='table-wrap'>
       <table id='sold-table'>
         <thead>
-          <tr><th onclick="sortEvidence('sold-table',0)">#</th><th onclick="sortEvidence('sold-table',1)">Source</th><th onclick="sortEvidence('sold-table',2)">Listing title</th><th onclick="sortEvidence('sold-table',3)">Price</th><th onclick="sortEvidence('sold-table',4)">Ship</th><th onclick="sortEvidence('sold-table',5)">Total</th><th onclick="sortEvidence('sold-table',6)">Sold date</th><th onclick="sortEvidence('sold-table',7)">Grade</th><th onclick="sortEvidence('sold-table',8)">Company</th><th onclick="sortEvidence('sold-table',9)">Raw</th><th onclick="sortEvidence('sold-table',10)">Signed</th><th onclick="sortEvidence('sold-table',11)">Score</th><th>Evidence link</th></tr>
+          <tr><th onclick="sortEvidence('sold-table',0)">#</th><th onclick="sortEvidence('sold-table',1)">Source</th><th onclick="sortEvidence('sold-table',2)">Platform</th><th onclick="sortEvidence('sold-table',3)">Listing title</th><th onclick="sortEvidence('sold-table',4)">Price</th><th onclick="sortEvidence('sold-table',5)">Ship</th><th onclick="sortEvidence('sold-table',6)">Total</th><th onclick="sortEvidence('sold-table',7)">Sold date</th><th onclick="sortEvidence('sold-table',8)">Grade</th><th onclick="sortEvidence('sold-table',9)">Company</th><th onclick="sortEvidence('sold-table',10)">Raw</th><th onclick="sortEvidence('sold-table',11)">Signed</th><th onclick="sortEvidence('sold-table',12)">Score</th><th>Evidence link</th></tr>
         </thead>
         <tbody>
           {sold_rows_html}
@@ -1299,7 +1320,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
       <h3 style='margin-top:14px;'>eBay Active / Offered Evidence</h3>
       <table id='active-table'>
         <thead>
-          <tr><th onclick="sortEvidence('active-table',0)">Source</th><th onclick="sortEvidence('active-table',1)">Listing title</th><th onclick="sortEvidence('active-table',2)">Ask</th><th onclick="sortEvidence('active-table',3)">Ship</th><th onclick="sortEvidence('active-table',4)">Total</th><th onclick="sortEvidence('active-table',5)">Date</th><th onclick="sortEvidence('active-table',6)">Grade</th><th onclick="sortEvidence('active-table',7)">Company</th><th onclick="sortEvidence('active-table',8)">Raw</th><th onclick="sortEvidence('active-table',9)">Signed</th><th onclick="sortEvidence('active-table',10)">Score</th><th>Evidence link</th></tr>
+          <tr><th onclick="sortEvidence('active-table',0)">Source</th><th onclick="sortEvidence('active-table',1)">Platform</th><th onclick="sortEvidence('active-table',2)">Listing title</th><th onclick="sortEvidence('active-table',3)">Ask</th><th onclick="sortEvidence('active-table',4)">Ship</th><th onclick="sortEvidence('active-table',5)">Total</th><th onclick="sortEvidence('active-table',6)">Date</th><th onclick="sortEvidence('active-table',7)">Grade</th><th onclick="sortEvidence('active-table',8)">Company</th><th onclick="sortEvidence('active-table',9)">Raw</th><th onclick="sortEvidence('active-table',10)">Signed</th><th onclick="sortEvidence('active-table',11)">Score</th><th>Evidence link</th></tr>
         </thead>
         <tbody>
           {active_rows_html}
@@ -2148,11 +2169,12 @@ def manual_comps_stage_one(
     exec_retry(
         conn,
         """
-        INSERT OR IGNORE INTO manual_comp_stage (comic_id, source, listing_type, grade_company, grade_numeric, price, sold_date, raw_line)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT OR IGNORE INTO manual_comp_stage (comic_id, source, platform, listing_type, grade_company, grade_numeric, price, sold_date, raw_line)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             comic_id,
+            src,
             src,
             lt,
             (grade_company or '').strip() or None,
@@ -2235,10 +2257,11 @@ def manual_comps_add(
             conn,
             """
             UPDATE market_comps
-            SET source=?, grade_numeric=?, grade_company=?, url=?, match_score=?, raw_payload=?
+            SET source=?, platform=?, grade_numeric=?, grade_company=?, url=?, match_score=?, raw_payload=?
             WHERE id=?
             """,
             (
+                src,
                 src,
                 gnum,
                 (grade_company or '').strip() or None,
@@ -2266,12 +2289,13 @@ def manual_comps_add(
         conn,
         """
         INSERT INTO market_comps
-        (comic_id, source, listing_type, title, issue, grade_numeric, grade_company,
+        (comic_id, source, platform, listing_type, title, issue, grade_numeric, grade_company,
          is_raw, is_signed, price, shipping, sold_date, url, match_score, raw_payload)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
         """,
         (
             comic_id,
+            src,
             src,
             lt,
             (comp_title or c['title']).strip(),
@@ -2368,10 +2392,10 @@ def manual_comps_stage_text(
         exec_retry(
             conn,
             """
-            INSERT OR IGNORE INTO manual_comp_stage (comic_id, source, listing_type, grade_company, grade_numeric, price, sold_date, raw_line)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT OR IGNORE INTO manual_comp_stage (comic_id, source, platform, listing_type, grade_company, grade_numeric, price, sold_date, raw_line)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (comic_id, row_src, lt, (grade_company or '').strip() or None, row_grade, row_price, row_date, raw_line),
+            (comic_id, src, row_src, lt, (grade_company or '').strip() or None, row_grade, row_price, row_date, raw_line),
         )
         inserted += 1
 
@@ -2389,7 +2413,7 @@ def manual_comps_merge_staged(comic_id: int = Form(...), return_to: str = Form('
     conn = get_conn()
     ensure_manual_stage_table(conn)
 
-    staged = conn.execute("SELECT source, listing_type, grade_company, grade_numeric, price, sold_date, raw_line FROM manual_comp_stage WHERE comic_id=? ORDER BY id", (comic_id,)).fetchall()
+    staged = conn.execute("SELECT source, platform, listing_type, grade_company, grade_numeric, price, sold_date, raw_line FROM manual_comp_stage WHERE comic_id=? ORDER BY id", (comic_id,)).fetchall()
     if not staged:
         conn.close()
         target = return_to.strip() or '/manual-comps'
@@ -2409,13 +2433,14 @@ def manual_comps_merge_staged(comic_id: int = Form(...), return_to: str = Form('
             conn,
             """
             INSERT INTO market_comps
-            (comic_id, source, listing_type, title, issue, grade_numeric, grade_company,
+            (comic_id, source, platform, listing_type, title, issue, grade_numeric, grade_company,
              is_raw, is_signed, price, shipping, sold_date, url, match_score, raw_payload)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, 0, ?, NULL, 0.96, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, 0, ?, NULL, 0.96, ?)
             """,
             (
                 comic_id,
                 str(r['source']).lower(),
+                str((r['platform'] or r['source'])).lower(),
                 r['listing_type'],
                 c['title'],
                 c['issue'],
