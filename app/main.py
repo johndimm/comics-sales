@@ -1021,7 +1021,14 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
           <input type='hidden' name='comic_id' value='{c.get('id')}'>
           <input type='hidden' name='return_to' value='/comics/{c.get('id')}/evidence'>
           <div style='display:grid; grid-template-columns: repeat(4, minmax(120px,1fr)); gap:8px;'>
-            <label>Source<br><input name='source' value='covrprice'></label>
+            <label>Source<br>
+              <select name='source'>
+                <option value='ebay'>ebay</option>
+                <option value='shortboxed'>shortboxed</option>
+                <option value='covrprice' selected>covrprice</option>
+                <option value='manual'>manual</option>
+              </select>
+            </label>
             <label>Type<br><select name='listing_type'><option value='sold'>sold</option><option value='active'>active</option><option value='offer'>offer</option></select></label>
             <label>Price (optional if parseable from notes)<br><input name='price' type='number' step='0.01'></label>
             <label>Grade<br><input name='grade_numeric' type='number' step='0.1' placeholder='e.g. 7.5'></label>
@@ -1042,7 +1049,14 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
           <input type='hidden' name='comic_id' value='{c.get('id')}'>
           <input type='hidden' name='return_to' value='/comics/{c.get('id')}/evidence'>
           <div style='display:grid; grid-template-columns: repeat(3, minmax(120px,1fr)); gap:8px;'>
-            <label>Source<br><input name='source' value='shortboxed'></label>
+            <label>Source<br>
+              <select name='source'>
+                <option value='shortboxed' selected>shortboxed</option>
+                <option value='covrprice'>covrprice</option>
+                <option value='ebay'>ebay</option>
+                <option value='manual'>manual</option>
+              </select>
+            </label>
             <label>Type<br><select name='listing_type'><option value='sold'>sold</option><option value='active'>active</option><option value='offer'>offer</option></select></label>
             <label>Default company<br><input name='grade_company' value='CGC'></label>
           </div>
@@ -1730,7 +1744,14 @@ def manual_comps_page(msg: str = ""):
           </select>
 
           <div class='row'>
-            <label>Source<input name='source' value='covrprice' /></label>
+            <label>Source
+              <select name='source'>
+                <option value='ebay'>ebay</option>
+                <option value='shortboxed'>shortboxed</option>
+                <option value='covrprice' selected>covrprice</option>
+                <option value='manual'>manual</option>
+              </select>
+            </label>
             <label>Listing type
               <select name='listing_type'>
                 <option value='sold' selected>sold</option>
@@ -1789,7 +1810,7 @@ def manual_comps_add(
     return_to: str = Form(''),
 ):
     conn = get_conn()
-    c = conn.execute("SELECT title, issue FROM comics WHERE id=?", (comic_id,)).fetchone()
+    c = conn.execute("SELECT title, issue, grade_numeric FROM comics WHERE id=?", (comic_id,)).fetchone()
     if not c:
         conn.close()
         target = return_to.strip() or '/manual-comps'
@@ -1801,6 +1822,13 @@ def manual_comps_add(
         gnum = float(grade_numeric) if str(grade_numeric).strip() else None
     except Exception:
         gnum = None
+
+    src = (source or 'manual').strip().lower()
+    if src == 'shortboxed' and gnum is None:
+        try:
+            gnum = float(c['grade_numeric']) if c['grade_numeric'] is not None else None
+        except Exception:
+            gnum = None
 
     lt = listing_type if listing_type in ('sold', 'active', 'offer') else 'sold'
 
@@ -1826,7 +1854,7 @@ def manual_comps_add(
         """,
         (
             comic_id,
-            (source or 'manual').strip().lower(),
+            src,
             lt,
             (comp_title or c['title']).strip(),
             c['issue'],
@@ -1867,7 +1895,7 @@ def manual_comps_import_text(
     return_to: str = Form(''),
 ):
     conn = get_conn()
-    c = conn.execute("SELECT title, issue FROM comics WHERE id=?", (comic_id,)).fetchone()
+    c = conn.execute("SELECT title, issue, grade_numeric FROM comics WHERE id=?", (comic_id,)).fetchone()
     if not c:
         conn.close()
         target = return_to.strip() or '/manual-comps'
@@ -1882,6 +1910,13 @@ def manual_comps_import_text(
         return RedirectResponse(url=f"{target}{joiner}msg=No+parseable+sales+rows+found", status_code=303)
 
     lt = listing_type if listing_type in ('sold', 'active', 'offer') else 'sold'
+    src = (source or 'manual').strip().lower()
+    default_grade = None
+    try:
+        default_grade = float(c['grade_numeric']) if c['grade_numeric'] is not None else None
+    except Exception:
+        default_grade = None
+
     inserted = 0
     for r in rows:
         before = conn.total_changes
@@ -1894,11 +1929,11 @@ def manual_comps_import_text(
             """,
             (
                 comic_id,
-                (source or 'manual').strip().lower(),
+                src,
                 lt,
                 c['title'],
                 c['issue'],
-                r.get('grade_numeric'),
+                (default_grade if src == 'shortboxed' and default_grade is not None else r.get('grade_numeric')),
                 (grade_company or '').strip() or None,
                 float(r['price']),
                 r.get('sold_date'),
