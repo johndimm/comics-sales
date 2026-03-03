@@ -1,0 +1,96 @@
+{
+  "offers_seen": 85,
+  "matched": 3,
+  "updated": 65,
+  "skipped": 2,
+  "errors": 15,
+  "updated_samples": [
+    {
+      "offerId": "122809285011",
+      "old": 362.5,
+      "new": 868.25,
+      "title": "Amazing Spider-Man #27 (1965) Marvel Comics RAW 8.0"
+    },
+    {
+      "offerId": "122814476011",
+      "old": 299.99,
+      "new": 358.65,
+      "title": "Amazing Spider-Man #23 (1965) Marvel Comics RAW 7.5"
+    },
+    {
+      "offerId": "122814839011",
+      "old": 565.6,
+      "new": 568.01,
+      "title": "Amazing Spider-Man #30 (1965) Marvel Comics CGC 7.5"
+    },
+    {
+      "offerId": "122826620011",
+      "old": 431.95,
+      "new": 451.58,
+      "title": "Fantastic Four #58 (1967) Marvel Comics CGC 9.2"
+    },
+    {
+      "offerId": "122826723011",
+      "old": 1915.19,
+      "new": 2366.7,
+      "title": "Amazing Spider-Man #20 (1965) Marvel Comics CGC 8.5 Qualified"
+    },
+    {
+      "offerId": "122826732011",
+      "old": 450.14,
+      "new": 474.92,
+      "title": "Amazing Spider-Man #22 (1965) Marvel Comics RAW 7.5"
+    },
+    {
+      "offerId": "122826743011",
+      "old": 339.94,
+      "new": 358.65,
+      "title": "Amazing Spider-Man #23 (1965) Marvel Comics CGC 7.5 Qualified"
+    },
+    {
+      "offerId": "122826779011",
+      "old": 374.27,
+      "new": 394.88,
+      "title": "Amazing Spider-Man #24 (1965) Marvel Comics RAW 7"
+    },
+    {
+      "offerId": "122826908011",
+      "old": 845.6,
+      "new": 868.25,
+      "title": "Amazing Spider-Man #27 (1965) Marvel Comics CGC 8"
+    },
+    {
+      "offerId": "122867734011",
+      "old": 595.61,
+      "new": 628.39,
+      "title": "Amazing Spider-Man #6 (1963) Marvel Comics RAW 0.1"
+    }
+  ],
+  "error_samples": [
+    {
+      "offerId": "122867954011",
+      "http": 500,
+      "body": "{\"errors\":[{\"errorId\":25001,\"domain\":\"API_INVENTORY\",\"subdomain\":\"Selling\",\"category\":\"Request\",\"message\":\"A system error has occurred. Core Inventory Service internal error\"}]}"
+    },
+    {
+      "offerId": "122867976011",
+      "http": 500,
+      "body": "{\"errors\":[{\"errorId\":25604,\"domain\":\"API_INVENTORY\",\"subdomain\":\"Selling\",\"category\":\"Request\",\"message\":\"Input error. Seller Inventory Service can not publish the data. Product n"
+    },
+    {
+      "offerId": "122868001011",
+      "http": 500,
+      "body": "{\"errors\":[{\"errorId\":25001,\"domain\":\"API_INVENTORY\",\"subdomain\":\"Selling\",\"category\":\"Request\",\"message\":\"A system error has occurred. Core Inventory Service internal error\"}]}"
+    },
+    {
+      "offerId": "122868058011",
+      "http": 500,
+      "body": "{\"errors\":[{\"errorId\":25001,\"domain\":\"API_INVENTORY\",\"subdomain\":\"Selling\",\"category\":\"Request\",\"message\":\"A system error has occurred. Core Inventory Service internal error\"}]}"
+    },
+    {
+      "offerId": "122868218011",
+      "http": 500,
+      "body": "{\"errors\":[{\"errorId\":25604,\"domain\":\"API_INVENTORY\",\"subdomain\":\"Selling\",\"category\":\"Request\",\"message\":\"Input error. Seller Inventory Service can not publish the data. Product n"
+    }
+  ]
+}
