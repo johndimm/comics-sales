@@ -2544,8 +2544,9 @@ def manual_comps_stage_text(
         row_date = r.get('sold_date') or fallback_date
         row_price = float(r['price'])
         if row_src == 'shortboxed' and lt == 'sold' and not row_date:
+            # Keep row instead of dropping entire imports when dates are missing.
+            # Date can remain NULL for manual review/merge.
             skipped_missing_date += 1
-            continue
         to_stage.append((row_src, row_grade, row_price, row_date, r.get('raw_line') or 'bulk import'))
 
     if not to_stage:
