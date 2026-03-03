@@ -264,6 +264,54 @@ def parse_bulk_sales_text(block: str):
 
         rows.append({"price": price, "sold_date": sold_date, "grade_numeric": grade, "raw_line": line, "source": src})
 
+    # CovrPrice-style table extractor (works even when pasted as one long line).
+    covr_rows = []
+    covr_pat = re.compile(
+        r"(?P<prefix>(?:[A-Z][A-Z /+\-]{2,}|\d\.\d\s+[A-Za-z][^$]{0,60})?)\s*"
+        r"(?P<g1>\d\.\d)(?:\s*-\s*(?P<g2>\d\.\d))?"
+        r"[^$]{0,120}\$(?P<fmv>[\d,]+(?:\.\d{1,2})?)\s*\$(?P<last>[\d,]+(?:\.\d{1,2})?)\s*"
+        r"(?P<date>\d{2}/\d{2}/\d{2,4})\*?",
+        re.I,
+    )
+    for m in covr_pat.finditer(text):
+        try:
+            last_price = float((m.group('last') or '').replace(',', ''))
+        except Exception:
+            continue
+        g1 = float(m.group('g1'))
+        g2 = float(m.group('g2')) if m.group('g2') else None
+        grade = round((g1 + g2) / 2, 2) if g2 is not None else g1
+        sold_date = parse_date_from_text(m.group('date'))
+        covr_rows.append({
+            "price": last_price,
+            "sold_date": sold_date,
+            "grade_numeric": grade,
+            "raw_line": m.group(0),
+            "source": None,
+        })
+
+    # Handle NO GRADE rows in CovrPrice blocks.
+    nograde_pat = re.compile(
+        r"NO\s+GRADE[^$]{0,80}\$(?P<fmv>[\d,]+(?:\.\d{1,2})?)\s*\$(?P<last>[\d,]+(?:\.\d{1,2})?)\s*(?P<date>\d{2}/\d{2}/\d{2,4})\*?",
+        re.I,
+    )
+    for m in nograde_pat.finditer(text):
+        try:
+            last_price = float((m.group('last') or '').replace(',', ''))
+        except Exception:
+            continue
+        sold_date = parse_date_from_text(m.group('date'))
+        covr_rows.append({
+            "price": last_price,
+            "sold_date": sold_date,
+            "grade_numeric": None,
+            "raw_line": m.group(0),
+            "source": None,
+        })
+
+    if len(covr_rows) > len(rows):
+        rows = covr_rows
+
     # Fallback: if still tiny parse count but lots of $ signs, force segment extraction.
     if len(rows) <= 3 and text.count('$') >= 6:
         segs = re.split(r'(?=(?:eBay|Shortboxed|Third Party)\s*[-])', text, flags=re.I)
