@@ -1120,6 +1120,9 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
     ).fetchall()
     conn2.close()
 
+    staged_count = len(staged)
+    staged_open = "open" if (staged_count > 0 or (msg and 'Staged' in msg)) else ""
+
     staged_rows_html = ""
     for s in staged:
         staged_rows_html += f"<tr><td>{escape(s['source'] or '')}</td><td>{escape(s['listing_type'] or '')}</td><td>{fmt_money(s['price'])}</td><td>{escape(s['sold_date'] or '')}</td><td>{s['grade_numeric'] or ''}</td><td>{escape(s['grade_company'] or '')}</td><td>{escape((s['raw_line'] or '')[:200])}</td></tr>"
@@ -1193,8 +1196,8 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         </form>
       </details>
 
-      <details style='margin:8px 0 12px; border:1px solid #ddd; border-radius:8px; background:#fff; padding:8px 10px;'>
-        <summary style='cursor:pointer; font-weight:600;'>Stage pasted sales block (Shortboxed/CovrPrice)</summary>
+      <details {staged_open} style='margin:8px 0 12px; border:1px solid #ddd; border-radius:8px; background:#fff; padding:8px 10px;'>
+        <summary style='cursor:pointer; font-weight:600;'>Stage pasted sales block (Shortboxed/CovrPrice) · currently staged: {staged_count}</summary>
         <form method='post' action='/manual-comps/stage-text' style='margin-top:8px;'>
           <input type='hidden' name='comic_id' value='{c.get('id')}'>
           <input type='hidden' name='return_to' value='/comics/{c.get('id')}/evidence'>
