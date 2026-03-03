@@ -257,8 +257,11 @@ def photo_candidates(title: str | None, issue: str | None, marvel_id: str | None
             prefix = v
             break
 
+    title_tokens = [t for t in re.findall(r"[a-z0-9]+", t) if len(t) >= 3]
+
     for p in _all_local_photo_paths():
         name = p.stem.lower()
+        full = str(p).lower()
         ok = False
 
         # If we know the series prefix (xmen/ff/asm...), require it so issue-number-only
@@ -267,7 +270,11 @@ def photo_candidates(title: str | None, issue: str | None, marvel_id: str | None
             if f"{prefix}{issue_num}" in name:
                 ok = True
         else:
-            if issue_num and re.search(rf"(?:^|[^0-9]){re.escape(issue_num)}(?:[^0-9]|$)", name):
+            # For unknown series, never match on issue number alone.
+            # Require issue token + at least one title token in filename/path.
+            has_issue = bool(issue_num and re.search(rf"(?:^|[^0-9]){re.escape(issue_num)}(?:[^0-9]|$)", name))
+            has_title_hint = any(tok in name or tok in full for tok in title_tokens)
+            if has_issue and has_title_hint:
                 ok = True
 
         if ok:
