@@ -384,6 +384,7 @@ def decision_for_row(r: dict, assumptions: dict):
 
     if grade_class == "slabbed":
         target_mult = dynamic_ask_multiplier(r)
+        premium_price = r.get("premium_price")
         active_anchor = r.get("active_anchor_price")
         anchor_mult = 1.3 if (market or 0) >= 500 else 1.2
         model_anchor = round((market or 0) * anchor_mult, 2) if market else None
@@ -394,7 +395,7 @@ def decision_for_row(r: dict, assumptions: dict):
             anchor_price = round(float(active_anchor), 2)
 
         return {
-            "target_price": round((market or 0) * target_mult, 2) if market else None,
+            "target_price": round(float(premium_price), 2) if premium_price is not None else (round((market or 0) * target_mult, 2) if market else None),
             "floor_price": round((market or 0) * (0.92 if (r.get("confidence") == "high") else 0.88), 2) if market else None,
             "anchor_price": anchor_price,
             "channel_hint": recommend_channel(market, r.get("confidence")),
@@ -439,7 +440,8 @@ def decision_for_row(r: dict, assumptions: dict):
     elif active_anchor is not None:
         anchor_price = round(float(active_anchor), 2)
     target_mult = dynamic_ask_multiplier(r)
-    target_price = round((market or 0) * target_mult, 2) if market else None
+    premium_price = r.get("premium_price")
+    target_price = round(float(premium_price), 2) if premium_price is not None else (round((market or 0) * target_mult, 2) if market else None)
     floor_price = round((market or 0) * (0.92 if (r.get("confidence") == "high") else 0.88), 2) if market else None
 
     return {
@@ -485,7 +487,7 @@ def decision_queue(
         f"""
         SELECT c.id, c.title, c.issue, c.year, c.marvel_id, c.grade_numeric, c.status, c.qualified_flag,
                {grade_class_sql()} AS grade_class,
-               ps.market_price, ps.universal_market_price, ps.qualified_market_price, ps.active_anchor_price, ps.active_count, ps.confidence, ps.basis_count
+               ps.market_price, ps.premium_price, ps.universal_market_price, ps.qualified_market_price, ps.active_anchor_price, ps.active_count, ps.confidence, ps.basis_count
         FROM comics c
         LEFT JOIN price_suggestions ps ON ps.comic_id = c.id
         WHERE c.status IN ('unlisted','drafted')
@@ -1011,7 +1013,7 @@ def comic_listing_page(comic_id: int, channel: str | None = None):
         f"""
         SELECT c.id, c.title, c.issue, c.year, c.marvel_id, c.community_url, c.cgc_cert, c.grade_numeric, c.qualified_flag,
                {grade_class_sql()} AS grade_class,
-               ps.market_price, ps.universal_market_price, ps.qualified_market_price, ps.active_anchor_price, ps.active_count, ps.confidence, ps.basis_count
+               ps.market_price, ps.premium_price, ps.universal_market_price, ps.qualified_market_price, ps.active_anchor_price, ps.active_count, ps.confidence, ps.basis_count
         FROM comics c
         LEFT JOIN price_suggestions ps ON ps.comic_id = c.id
         WHERE c.id = ?
