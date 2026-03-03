@@ -2,6 +2,7 @@ from statistics import median
 import math
 import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,6 +76,39 @@ def median_val(vals):
     return (s[m - 1] + s[m]) / 2.0
 
 
+def recency_weight(sold_date: str | None) -> float:
+    if not sold_date:
+        return 0.20
+    try:
+        dt = datetime.fromisoformat(str(sold_date).replace('Z', '+00:00'))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        age_days = (datetime.now(timezone.utc) - dt).days
+    except Exception:
+        return 0.20
+
+    if age_days <= 90:
+        return 1.00
+    if age_days <= 365:
+        return 0.60
+    if age_days <= 365 * 3:
+        return 0.30
+    return 0.10
+
+
+def weighted_median(values_with_weights):
+    if not values_with_weights:
+        return None
+    arr = sorted((float(v), max(0.0001, float(w))) for v, w in values_with_weights)
+    total = sum(w for _, w in arr)
+    acc = 0.0
+    for v, w in arr:
+        acc += w
+        if acc >= total * 0.5:
+            return v
+    return arr[-1][0]
+
+
 def grade_trend_price(rows, target_grade, is_slabbed_book=False):
     use_rows = rows
     if is_slabbed_book:
@@ -82,14 +116,15 @@ def grade_trend_price(rows, target_grade, is_slabbed_book=False):
         if len(certified) >= 3:
             use_rows = certified
 
-    pts = [(float(r["grade_numeric"]), float(r["price"])) for r in use_rows if r["grade_numeric"] is not None and r["price"] is not None and float(r["price"]) > 0]
+    pts = [
+        (float(r["grade_numeric"]), float(r["price"]), recency_weight(r["sold_date"]))
+        for r in use_rows
+        if r["grade_numeric"] is not None and r["price"] is not None and float(r["price"]) > 0
+    ]
     if target_grade is None or len(pts) < 2:
         return None
 
     tg = float(target_grade)
-
-    # Always use local non-linear weighting so distant grades/outliers don't dominate.
-    # This respects "use all grades" while prioritizing comps nearest the target grade.
     local = [p for p in pts if abs(p[0] - tg) <= 1.5]
     if len(local) >= 3:
         pts = local
@@ -103,8 +138,8 @@ def grade_trend_price(rows, target_grade, is_slabbed_book=False):
 
     wsum = 0.0
     lsum = 0.0
-    for g, p in pts:
-        w = math.exp(-abs(g - tg) / bw)
+    for g, p, rw in pts:
+        w = math.exp(-abs(g - tg) / bw) * rw
         wsum += w
         lsum += w * math.log(p)
     if wsum <= 0:
@@ -157,14 +192,42 @@ def main():
         ).fetchall()
         active_prices = [r["price"] for r in active_rows if r["price"] and r["price"] > 0]
 
-        # Primary FMV: trend-line estimate at target grade (not average/median).
+        # Primary FMV: recency-weighted trend estimate at target grade.
         trend_at_grade = grade_trend_price(rows, tgt_grade, is_slabbed_book=is_slabbed_book)
         if trend_at_grade is not None:
-            # Price this book slightly above the fitted line.
             universal_market = round(trend_at_grade * 1.05, 2)
         else:
-            # Fallback only when a trend line can't be computed.
-            universal_market = round(float(median(prices)), 2)
+            # Fallback: recency-weighted median of all sold comps.
+            wm = weighted_median([(float(r['price']), recency_weight(r['sold_date'])) for r in rows if r['price'] and r['price'] > 0])
+            universal_market = round(float(wm if wm is not None else median(prices)), 2)
+
+        # Downtrend guard: if same-grade band is clearly declining, temper valuation.
+        trend_label = "flat"
+        trend_pct = None
+        if tgt_grade is not None:
+            band = [r for r in rows if r['grade_numeric'] is not None and abs(float(r['grade_numeric']) - float(tgt_grade)) <= 0.5 and float(r['price'] or 0) > 0]
+            def _parse_dt(s):
+                try:
+                    if not s:
+                        return None
+                    dt = datetime.fromisoformat(str(s).replace('Z','+00:00'))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    return dt
+                except Exception:
+                    return None
+            now = datetime.now(timezone.utc)
+            recent = [float(r['price']) for r in band if (_parse_dt(r['sold_date']) and (now - _parse_dt(r['sold_date'])).days <= 365)]
+            prior = [float(r['price']) for r in band if (_parse_dt(r['sold_date']) and 365 < (now - _parse_dt(r['sold_date'])).days <= 365*3)]
+            if len(recent) >= 2 and len(prior) >= 2:
+                rmed = median_val(recent)
+                pmed = median_val(prior)
+                if rmed is not None and pmed and pmed > 0:
+                    trend_pct = ((rmed - pmed) / pmed) * 100.0
+                    if trend_pct <= -12:
+                        trend_label = 'falling'
+                    elif trend_pct >= 12:
+                        trend_label = 'rising'
 
         # High-grade guardrail: if a very close higher-grade sale exists, keep this
         # valuation reasonably close to it (non-linear premium behavior near top grades).
@@ -188,10 +251,11 @@ def main():
 
             slab_pts = []
             for g, vals in slab_vals.items():
-                # User preference: for slabbed grade buckets, anchor to best realized sale
-                # at that grade (not median), then interpolate across grades.
-                top = max(float(v) for v in vals)
-                slab_pts.append((g, top))
+                # Use robust central value per grade bucket (median), not top sale.
+                # This avoids old outlier highs masking current declines.
+                med = median_val(vals)
+                if med is not None:
+                    slab_pts.append((g, float(med)))
             slab_pts.sort(key=lambda t: t[0])
 
             # If we have certified comps strictly below and above target grade,
@@ -244,7 +308,14 @@ def main():
         qual_mult = 0.6 if c["qualified_flag"] else 1.0
         quick = round(universal_market * 0.9 * qual_mult, 2)
         market = round(universal_market * qual_mult, 2)
-        premium = round(universal_market * 1.15 * qual_mult, 2)
+
+        premium_mult = 1.15
+        if trend_label == 'falling':
+            premium_mult = 1.08
+        elif trend_label == 'rising':
+            premium_mult = 1.18
+
+        premium = round(universal_market * premium_mult * qual_mult, 2)
         conf = confidence_from_count(len(prices))
 
         active_anchor_price = None
