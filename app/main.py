@@ -240,6 +240,19 @@ def ensure_manual_stage_table(conn):
         )
         """
     )
+    conn.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_stage_dedupe
+        ON manual_comp_stage(
+          comic_id,
+          lower(source),
+          listing_type,
+          round(price,2),
+          coalesce(sold_date,''),
+          coalesce(round(grade_numeric,1), -999)
+        )
+        """
+    )
 
 
 def exec_retry(conn, sql: str, params=(), attempts: int = 6, sleep_s: float = 0.25):
@@ -2121,7 +2134,7 @@ def manual_comps_stage_one(
     exec_retry(
         conn,
         """
-        INSERT INTO manual_comp_stage (comic_id, source, listing_type, grade_company, grade_numeric, price, sold_date, raw_line)
+        INSERT OR IGNORE INTO manual_comp_stage (comic_id, source, listing_type, grade_company, grade_numeric, price, sold_date, raw_line)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
@@ -2341,7 +2354,7 @@ def manual_comps_stage_text(
         exec_retry(
             conn,
             """
-            INSERT INTO manual_comp_stage (comic_id, source, listing_type, grade_company, grade_numeric, price, sold_date, raw_line)
+            INSERT OR IGNORE INTO manual_comp_stage (comic_id, source, listing_type, grade_company, grade_numeric, price, sold_date, raw_line)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (comic_id, row_src, lt, (grade_company or '').strip() or None, row_grade, row_price, row_date, raw_line),
