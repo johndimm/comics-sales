@@ -941,7 +941,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
     </style></head><body>
       <div class='top'>
         <h2>FMV Evidence</h2>
-        <a href='/'>← Back to dashboard</a>
+        <div><a href='/'>← Back to dashboard</a> · <a href='/comics/{c.get('id')}/edit'>Edit comic</a></div>
       </div>
       <div class='meta'>
         <div class='pill'><b>Comic:</b> {escape(c.get('title') or '')} #{escape(str(c.get('issue') or ''))}</div>
@@ -1768,6 +1768,103 @@ def manual_comps_add(
     return RedirectResponse(url=f"{target}{joiner}msg=Comp+added+and+pricing+updated", status_code=303)
 
 
+@app.get('/comics/{comic_id}/edit', response_class=HTMLResponse)
+def comic_edit_page(comic_id: int, msg: str = ""):
+    conn = get_conn()
+    c = conn.execute(
+        "SELECT id,title,issue,year,status,grade_numeric,sold_price,sold_date,target_price,min_price,notes FROM comics WHERE id=?",
+        (comic_id,),
+    ).fetchone()
+    conn.close()
+    if not c:
+        return HTMLResponse(f"<h3>Comic {comic_id} not found</h3>", status_code=404)
+
+    msg_html = f"<div style='margin:8px 0;color:#065f46'><b>{escape(msg)}</b></div>" if msg else ""
+    return f"""
+    <html><head><title>Edit Comic #{comic_id}</title>
+    <style>
+      body {{ font-family: Inter, Arial, sans-serif; margin:22px; background:#f8fafc; }}
+      .card {{ background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:14px; max-width:760px; }}
+      label {{ display:block; font-size:12px; color:#6b7280; margin-top:8px; }}
+      input, select, textarea {{ width:100%; padding:8px; border:1px solid #d1d5db; border-radius:8px; margin-top:4px; }}
+      .row {{ display:grid; grid-template-columns: repeat(2, minmax(120px,1fr)); gap:10px; }}
+      button {{ margin-top:12px; padding:9px 12px; border:1px solid #111827; background:#111827; color:#fff; border-radius:8px; cursor:pointer; }}
+      a {{ color:#1d4ed8; text-decoration:none; }}
+    </style></head><body>
+      <div><a href='/'>← Dashboard</a> · <a href='/comics/{comic_id}/evidence'>Evidence</a></div>
+      <h2>{escape(c['title'] or '')} #{escape(str(c['issue'] or ''))}</h2>
+      <div class='card'>
+        {msg_html}
+        <form method='post' action='/comics/{comic_id}/edit'>
+          <div class='row'>
+            <label>Status
+              <select name='status'>
+                <option value='unlisted' {'selected' if (c['status'] or '')=='unlisted' else ''}>unlisted</option>
+                <option value='drafted' {'selected' if (c['status'] or '')=='drafted' else ''}>drafted</option>
+                <option value='sold' {'selected' if (c['status'] or '')=='sold' else ''}>sold</option>
+              </select>
+            </label>
+            <label>Sold date (YYYY-MM-DD)<input name='sold_date' value='{escape(c['sold_date'] or '')}'></label>
+          </div>
+          <div class='row'>
+            <label>Sold price (USD)<input name='sold_price' type='number' step='0.01' value='{'' if c['sold_price'] is None else c['sold_price']}'></label>
+            <label>Min accept price<input name='min_price' type='number' step='0.01' value='{'' if c['min_price'] is None else c['min_price']}'></label>
+          </div>
+          <label>Target price<input name='target_price' type='number' step='0.01' value='{'' if c['target_price'] is None else c['target_price']}'></label>
+          <label>Notes<textarea name='notes' rows='4'>{escape(c['notes'] or '')}</textarea></label>
+          <button type='submit'>Save</button>
+        </form>
+      </div>
+    </body></html>
+    """
+
+
+@app.post('/comics/{comic_id}/edit')
+def comic_edit_save(
+    comic_id: int,
+    status: str = Form('unlisted'),
+    sold_date: str = Form(''),
+    sold_price: str = Form(''),
+    min_price: str = Form(''),
+    target_price: str = Form(''),
+    notes: str = Form(''),
+):
+    status = status if status in {'unlisted','drafted','sold'} else 'unlisted'
+
+    def _f(v: str):
+        s = (v or '').strip()
+        if not s:
+            return None
+        try:
+            return float(s)
+        except Exception:
+            return None
+
+    sp = _f(sold_price)
+    mp = _f(min_price)
+    tp = _f(target_price)
+    sd = (sold_date or '').strip() or None
+
+    if status != 'sold':
+        # avoid stale sold markers when moving back to unlisted/drafted
+        sd = None
+        sp = None
+
+    conn = get_conn()
+    conn.execute(
+        """
+        UPDATE comics
+        SET status=?, sold_date=?, sold_price=?, min_price=?, target_price=?, notes=?, updated_at=CURRENT_TIMESTAMP
+        WHERE id=?
+        """,
+        (status, sd, sp, mp, tp, (notes or '').strip() or None, comic_id),
+    )
+    conn.commit()
+    conn.close()
+
+    return RedirectResponse(url=f"/comics/{comic_id}/edit?msg=Saved", status_code=303)
+
+
 @app.get('/api-drafts/inventory/{sku}', response_class=JSONResponse)
 def api_draft_inventory_proxy(sku: str):
     token = _ebay_refresh_token()
@@ -2313,7 +2410,7 @@ def dashboard():
           body.innerHTML = data.map(r => `
             <tr>
               <td class='thumb-cell'>${{r.thumb_url?`<img class='thumb-img' src="${{r.thumb_url}}" onclick="openImageModal('${{r.thumb_url}}')">`:""}}</td>
-              <td>${{r.title||''}}</td>
+              <td><a href="/comics/${{r.id}}/edit" target="evidence_tab">${{r.title||''}}</a></td>
               <td>${{r.issue||''}}</td>
               <td><a class='badge' href="/comics/${{r.id}}/evidence" target="evidence_tab">evidence</a></td>
               <td>${{r.channel_hint?`<a class='badge' href="/comics/${{r.id}}/listing?channel=${{encodeURIComponent(r.channel_hint)}}" target="evidence_tab">listing</a>`:''}}</td>
