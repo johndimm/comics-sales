@@ -1725,10 +1725,18 @@ def comic_listing_page(comic_id: int, channel: str | None = None):
     def money(v):
         return "" if v is None else f"${float(v):,.2f}"
 
+    def fmt_grade(v):
+        if v is None or v == "":
+            return ""
+        try:
+            return f"{float(v):.1f}"
+        except Exception:
+            return str(v)
+
     title = f"{d.get('title') or ''} #{d.get('issue') or ''}".strip()
     listing_title = title
-    if d.get("grade_numeric"):
-        listing_title += f" {d.get('grade_numeric')}"
+    if d.get("grade_numeric") is not None:
+        listing_title += f" {fmt_grade(d.get('grade_numeric'))}"
     if d.get("qualified_flag"):
         listing_title += " (Qualified)"
 
@@ -1752,7 +1760,7 @@ def comic_listing_page(comic_id: int, channel: str | None = None):
 Why this issue matters
 - {importance}
 
-Grade: {d.get('grade_numeric') or 'N/A'}{' Qualified' if d.get('qualified_flag') else ''}
+Grade: {fmt_grade(d.get('grade_numeric')) or 'N/A'}{' Qualified' if d.get('qualified_flag') else ''}
 Universal FMV: {money(d.get('universal_market_price'))}
 Qualified FMV: {money(d.get('qualified_market_price'))}
 Target FMV used: {money(d.get('market_price'))}

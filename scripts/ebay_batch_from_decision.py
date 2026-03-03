@@ -133,6 +133,13 @@ def issue_importance_text(title: str, issue: str):
     return f"{title} #{i} is a vintage issue with period-correct storytelling and artwork. It fits naturally for readers building era runs and for collectors who want classic Marvel continuity in original format."
 
 
+def fmt_grade(v):
+    try:
+        return f"{float(v):.1f}"
+    except Exception:
+        return str(v or '').strip()
+
+
 def dynamic_ask_multiplier(row):
     market = float(row['market_price'] or 0)
     conf = (row['confidence'] or '').lower()
@@ -287,7 +294,7 @@ def main():
         state = 'CGC' if slabbed else 'RAW'
         qtxt = ' Qualified' if qualified else ''
         year = r['year'] or ''
-        title_line = f"{t} #{i} ({year}) Marvel Comics {state} {grade:g}{qtxt}".replace('  ', ' ').strip()
+        title_line = f"{t} #{i} ({year}) Marvel Comics {state} {fmt_grade(grade)}{qtxt}".replace('  ', ' ').strip()
         cls = 'slabbed' if qualified else 'raw_community'
         link = pgm.get((t_key, i, cls)) or pgm.get((t_key, i, 'any')) or ''
         why = issue_importance_text(t, i)
