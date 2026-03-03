@@ -129,6 +129,27 @@ def compute_trend(prices_desc: list[float]):
     return (label, round(pct, 1))
 
 
+def parse_price_from_text(s: str | None):
+    txt = (s or "").strip()
+    if not txt:
+        return None
+
+    m = re.search(r"last\s*sale\s*[:\-]?\s*\$\s*([\d,]+(?:\.\d{1,2})?)", txt, re.I)
+    if m:
+        try:
+            return float(m.group(1).replace(",", ""))
+        except Exception:
+            pass
+
+    vals = re.findall(r"\$\s*([\d,]+(?:\.\d{1,2})?)", txt)
+    if vals:
+        try:
+            return float(vals[-1].replace(",", ""))
+        except Exception:
+            return None
+    return None
+
+
 def _normalize_photo_url(url: str):
     u = (url or "").strip()
     if not u:
@@ -966,14 +987,14 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
           <div style='display:grid; grid-template-columns: repeat(4, minmax(120px,1fr)); gap:8px;'>
             <label>Source<br><input name='source' value='covrprice'></label>
             <label>Type<br><select name='listing_type'><option value='sold'>sold</option><option value='active'>active</option><option value='offer'>offer</option></select></label>
-            <label>Price<br><input name='price' type='number' step='0.01' required></label>
+            <label>Price (optional if parseable from notes)<br><input name='price' type='number' step='0.01'></label>
             <label>Grade<br><input name='grade_numeric' type='number' step='0.1' placeholder='e.g. 7.5'></label>
             <label>Company<br><input name='grade_company' value='CGC'></label>
             <label>Sold date<br><input name='sold_date' placeholder='YYYY-MM-DD'></label>
             <label>Match score<br><input name='match_score' type='number' step='0.01' value='0.97'></label>
             <label>URL<br><input name='url' placeholder='https://...'></label>
           </div>
-          <label style='display:block; margin-top:8px;'>Notes / payload<br><input name='notes' placeholder='source notes'></label>
+          <label style='display:block; margin-top:8px;'>Notes / payload (paste row/table text to auto-parse price)<br><input name='notes' placeholder='e.g. Last Sale $71 11/27/25'></label>
           <label style='display:inline-block; margin-top:8px;'><input name='recalc' type='checkbox' value='1' checked> recalculate now</label>
           <button type='submit' style='margin-left:8px;'>Add comp</button>
         </form>
@@ -1664,7 +1685,7 @@ def manual_comps_page(msg: str = ""):
                 <option value='offer'>offer</option>
               </select>
             </label>
-            <label>Price (USD)<input name='price' type='number' step='0.01' required /></label>
+            <label>Price (USD, optional if parseable from notes)<input name='price' type='number' step='0.01' /></label>
           </div>
 
           <div class='row'>
@@ -1701,7 +1722,7 @@ def manual_comps_add(
     comic_id: int = Form(...),
     source: str = Form('manual'),
     listing_type: str = Form('sold'),
-    price: float = Form(...),
+    price: str = Form(''),
     grade_numeric: str = Form(''),
     grade_company: str = Form(''),
     sold_date: str = Form(''),
@@ -1729,6 +1750,20 @@ def manual_comps_add(
         gnum = None
 
     lt = listing_type if listing_type in ('sold', 'active', 'offer') else 'sold'
+
+    px = None
+    try:
+        px = float(str(price).strip()) if str(price).strip() else None
+    except Exception:
+        px = None
+    if px is None:
+        px = parse_price_from_text(notes)
+    if px is None:
+        conn.close()
+        target = return_to.strip() or '/manual-comps'
+        joiner = '&' if '?' in target else '?'
+        return RedirectResponse(url=f"{target}{joiner}msg=Price+missing+and+could+not+parse+from+notes", status_code=303)
+
     conn.execute(
         """
         INSERT INTO market_comps
@@ -1746,7 +1781,7 @@ def manual_comps_add(
             (grade_company or '').strip() or None,
             1 if int(is_raw or 0) else 0,
             1 if int(is_signed or 0) else 0,
-            float(price),
+            float(px),
             (sold_date or '').strip() or None,
             (url or '').strip() or None,
             float(match_score or 0.97),
