@@ -9,6 +9,7 @@ import re
 import csv
 import math
 import subprocess
+import time
 from app.db import get_conn
 from dotenv import load_dotenv
 import os
@@ -200,6 +201,20 @@ def parse_bulk_sales_text(block: str):
 
         rows.append({"price": price, "sold_date": sold_date, "grade_numeric": grade, "raw_line": line})
     return rows
+
+
+def exec_retry(conn, sql: str, params=(), attempts: int = 6, sleep_s: float = 0.25):
+    last = None
+    for _ in range(attempts):
+        try:
+            return conn.execute(sql, params)
+        except Exception as e:
+            last = e
+            if "locked" not in str(e).lower():
+                raise
+            time.sleep(sleep_s)
+    if last:
+        raise last
 
 
 def comp_exists(conn, comic_id: int, source: str, listing_type: str, price: float, sold_date: str | None, grade_numeric: float | None):
@@ -2002,7 +2017,8 @@ def manual_comps_add(
         sold_dt = datetime.now().date().isoformat()
     existing_id = find_comp_for_upsert(conn, comic_id, lt, float(px), sold_dt)
     if existing_id is not None:
-        conn.execute(
+        exec_retry(
+            conn,
             """
             UPDATE market_comps
             SET source=?, grade_numeric=?, grade_company=?, url=?, match_score=?, raw_payload=?
@@ -2032,7 +2048,8 @@ def manual_comps_add(
         joiner = '&' if '?' in target else '?'
         return RedirectResponse(url=f"{target}{joiner}msg=Existing+comp+updated+(source/grade)", status_code=303)
 
-    conn.execute(
+    exec_retry(
+        conn,
         """
         INSERT INTO market_comps
         (comic_id, source, listing_type, title, issue, grade_numeric, grade_company,
@@ -2100,7 +2117,8 @@ def manual_comps_import_text(
     src = (source or 'manual').strip().lower()
 
     # Replace-source mode: clear existing rows from this source for this comic/type before re-import.
-    deleted = conn.execute(
+    deleted = exec_retry(
+        conn,
         "DELETE FROM market_comps WHERE comic_id=? AND lower(source)=lower(?) AND listing_type=?",
         (comic_id, src, lt),
     ).rowcount
@@ -2120,7 +2138,8 @@ def manual_comps_import_text(
 
         existing_id = find_comp_for_upsert(conn, comic_id, lt, row_price, row_date)
         if existing_id is not None:
-            conn.execute(
+            exec_retry(
+                conn,
                 """
                 UPDATE market_comps
                 SET source=?, grade_numeric=?, grade_company=?, match_score=?, raw_payload=?
@@ -2139,7 +2158,8 @@ def manual_comps_import_text(
             continue
 
         before = conn.total_changes
-        conn.execute(
+        exec_retry(
+            conn,
             """
             INSERT OR IGNORE INTO market_comps
             (comic_id, source, listing_type, title, issue, grade_numeric, grade_company,
