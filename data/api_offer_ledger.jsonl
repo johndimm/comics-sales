@@ -157,3 +157,6 @@
 {"createdAt": "2026-03-03T02:00:21.106068Z", "offerId": "122869387011", "sku": "FF77API1771997311", "title": "Fantastic Four #77 (1968) Marvel Comics RAW 3", "price": "28.84", "revised": true, "full_consistency_sync": true}
 {"createdAt": "2026-03-03T02:00:22.462962Z", "offerId": "122869406011", "sku": "FF78API1771997316", "title": "Fantastic Four #78 (1968) Marvel Comics RAW 5.5", "price": "26.47", "revised": true, "full_consistency_sync": true}
 {"createdAt": "2026-03-03T02:00:23.666778Z", "offerId": "122869412011", "sku": "FF79API1771997323", "title": "Fantastic Four #79 (1968) Marvel Comics RAW 2", "price": "12.20", "revised": true, "full_consistency_sync": true}
+{"createdAt": "2026-03-03T18:14:39.277671Z", "offerId": "122869189011", "title": "Fantastic Four #56", "price": "102.84", "revised": true, "reason": "target_price_update"}
+{"createdAt": "2026-03-03T18:14:41.649533Z", "offerId": "123902148011", "title": "Mighty Thor #134", "price": "168.53", "revised": true, "reason": "target_price_update"}
+{"createdAt": "2026-03-03T18:14:45.148279Z", "offerId": "123902152011", "title": "X-Men #23", "price": "125.83", "revised": true, "reason": "target_price_update"}
