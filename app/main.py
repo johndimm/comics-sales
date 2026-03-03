@@ -169,6 +169,11 @@ def parse_date_from_text(s: str | None):
 
 def parse_bulk_sales_text(block: str):
     rows = []
+    month_map = {
+        'jan': '01', 'feb': '02', 'mar': '03', 'apr': '04', 'may': '05', 'jun': '06',
+        'jul': '07', 'aug': '08', 'sep': '09', 'oct': '10', 'nov': '11', 'dec': '12'
+    }
+
     for ln in (block or "").splitlines():
         line = ln.strip()
         if not line:
@@ -182,24 +187,39 @@ def parse_bulk_sales_text(block: str):
         except Exception:
             continue
 
-        dm = re.search(r"(\d{2}/\d{2}/\d{2,4}|\d{4}-\d{2}-\d{2})", line)
         sold_date = None
+        dm = re.search(r"(\d{2}/\d{2}/\d{2,4}|\d{4}-\d{2}-\d{2})", line)
         if dm:
             ds = dm.group(1)
             if re.match(r"\d{4}-\d{2}-\d{2}", ds):
                 sold_date = ds
             else:
-                parts = ds.split("/")
-                if len(parts) == 3:
-                    mm, dd, yy = parts
-                    if len(yy) == 2:
-                        yy = "20" + yy
-                    sold_date = f"{yy}-{mm}-{dd}"
+                mm, dd, yy = ds.split("/")
+                if len(yy) == 2:
+                    yy = "20" + yy
+                sold_date = f"{yy}-{mm}-{dd}"
+        else:
+            # e.g. "Dec 14, 2025"
+            dm2 = re.search(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2}),\s*(\d{4})\b", line, re.I)
+            if dm2:
+                mon = month_map.get(dm2.group(1).lower()[:3])
+                dd = dm2.group(2).zfill(2)
+                yy = dm2.group(3)
+                sold_date = f"{yy}-{mon}-{dd}"
 
         gm = re.search(r"\b(10\.0|9\.[0-9]|8\.[0-9]|7\.[0-9]|6\.[0-9]|5\.[0-9]|4\.[0-9]|3\.[0-9]|2\.[0-9]|1\.[0-9]|0\.[0-9])\b", line)
         grade = float(gm.group(1)) if gm else None
 
-        rows.append({"price": price, "sold_date": sold_date, "grade_numeric": grade, "raw_line": line})
+        src = None
+        ll = line.lower()
+        if 'shortboxed' in ll:
+            src = 'shortboxed'
+        elif 'ebay' in ll:
+            src = 'ebay'
+        elif 'third party' in ll:
+            src = 'third_party'
+
+        rows.append({"price": price, "sold_date": sold_date, "grade_numeric": grade, "raw_line": line, "source": src})
     return rows
 
 
@@ -2281,8 +2301,8 @@ def manual_comps_stage_text(
     lt = listing_type if listing_type in ('sold', 'active', 'offer') else 'sold'
     src = (source or 'manual').strip().lower()
 
-    # replace staged rows for same comic/source/type
-    exec_retry(conn, "DELETE FROM manual_comp_stage WHERE comic_id=? AND lower(source)=lower(?) AND listing_type=?", (comic_id, src, lt))
+    # replace staged rows for same comic/type to avoid stale preview
+    exec_retry(conn, "DELETE FROM manual_comp_stage WHERE comic_id=? AND listing_type=?", (comic_id, lt))
 
     default_grade = None
     try:
@@ -2295,10 +2315,11 @@ def manual_comps_stage_text(
     skipped_missing_date = 0
 
     for r in rows:
-        row_grade = (default_grade if src == 'shortboxed' and default_grade is not None else r.get('grade_numeric'))
+        row_src = (r.get('source') or src or 'manual').strip().lower()
+        row_grade = (default_grade if row_src == 'shortboxed' and default_grade is not None else r.get('grade_numeric'))
         row_date = r.get('sold_date') or fallback_date
         row_price = float(r['price'])
-        if src == 'shortboxed' and lt == 'sold' and not row_date:
+        if row_src == 'shortboxed' and lt == 'sold' and not row_date:
             skipped_missing_date += 1
             continue
         exec_retry(
@@ -2307,7 +2328,7 @@ def manual_comps_stage_text(
             INSERT INTO manual_comp_stage (comic_id, source, listing_type, grade_company, grade_numeric, price, sold_date, raw_line)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (comic_id, src, lt, (grade_company or '').strip() or None, row_grade, row_price, row_date, r.get('raw_line') or 'bulk import'),
+            (comic_id, row_src, lt, (grade_company or '').strip() or None, row_grade, row_price, row_date, r.get('raw_line') or 'bulk import'),
         )
         inserted += 1
 
