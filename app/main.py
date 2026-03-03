@@ -970,7 +970,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         grade_company = escape(e.get("grade_company") or "")
         score = "" if e.get("match_score") is None else f"{float(e.get('match_score')):.2f}"
         sold_rows_html += f"""
-        <tr id='sold-row-{e.get('comp_id')}' data-comp-id='{e.get('comp_id')}'>
+        <tr id='sold-row-{e.get('comp_id')}' data-comp-id='{e.get('comp_id')}' data-source='{escape((e.get('source') or '').lower())}' data-grade='{e.get('grade_numeric') if e.get('grade_numeric') is not None else ''}'>
           <td>{e.get('rank') or ''}</td>
           <td>{escape(e.get('source') or '')}</td>
           <td>{title}</td>
@@ -999,7 +999,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         grade_company = escape(e.get("grade_company") or "")
         score = "" if e.get("match_score") is None else f"{float(e.get('match_score')):.2f}"
         active_rows_html += f"""
-        <tr id='active-row-{e.get('comp_id')}' data-comp-id='{e.get('comp_id')}'>
+        <tr id='active-row-{e.get('comp_id')}' data-comp-id='{e.get('comp_id')}' data-source='{escape((e.get('source') or '').lower())}' data-grade='{e.get('grade_numeric') if e.get('grade_numeric') is not None else ''}'>
           <td>{escape(e.get('source') or '')}</td>
           <td>{title}</td>
           <td>{fmt_money(e.get('price'))}</td>
@@ -1116,25 +1116,93 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
       <div class='charts'>{sold_chart}{active_chart}</div>
       <div id='dot-tip' class='dot-tip' aria-hidden='true'></div>
       <h3>eBay Sold Evidence</h3>
+      <div style='margin:8px 0; display:flex; gap:8px; align-items:center; flex-wrap:wrap;'>
+        <label>Source
+          <select id='ev-source'>
+            <option value='all'>all</option>
+            <option value='ebay'>ebay</option>
+            <option value='shortboxed'>shortboxed</option>
+            <option value='covrprice'>covrprice</option>
+            <option value='manual'>manual</option>
+          </select>
+        </label>
+        <label>Grade window
+          <select id='ev-grade-window'>
+            <option value='all'>all grades</option>
+            <option value='pm1' selected>my grade ±1.0</option>
+            <option value='exact'>my exact grade</option>
+          </select>
+        </label>
+        <button type='button' onclick='applyEvidenceFilters()'>Apply</button>
+      </div>
       <div class='table-wrap'>
-      <table>
+      <table id='sold-table'>
         <thead>
-          <tr><th>#</th><th>Source</th><th>Listing title</th><th>Price</th><th>Ship</th><th>Total</th><th>Sold date</th><th>Grade</th><th>Company</th><th>Raw</th><th>Signed</th><th>Score</th><th>Evidence link</th></tr>
+          <tr><th onclick="sortEvidence('sold-table',0)">#</th><th onclick="sortEvidence('sold-table',1)">Source</th><th onclick="sortEvidence('sold-table',2)">Listing title</th><th onclick="sortEvidence('sold-table',3)">Price</th><th onclick="sortEvidence('sold-table',4)">Ship</th><th onclick="sortEvidence('sold-table',5)">Total</th><th onclick="sortEvidence('sold-table',6)">Sold date</th><th onclick="sortEvidence('sold-table',7)">Grade</th><th onclick="sortEvidence('sold-table',8)">Company</th><th onclick="sortEvidence('sold-table',9)">Raw</th><th onclick="sortEvidence('sold-table',10)">Signed</th><th onclick="sortEvidence('sold-table',11)">Score</th><th>Evidence link</th></tr>
         </thead>
         <tbody>
           {sold_rows_html}
         </tbody>
       </table>
       <h3 style='margin-top:14px;'>eBay Active / Offered Evidence</h3>
-      <table>
+      <table id='active-table'>
         <thead>
-          <tr><th>Source</th><th>Listing title</th><th>Ask</th><th>Ship</th><th>Total</th><th>Date</th><th>Grade</th><th>Company</th><th>Raw</th><th>Signed</th><th>Score</th><th>Evidence link</th></tr>
+          <tr><th onclick="sortEvidence('active-table',0)">Source</th><th onclick="sortEvidence('active-table',1)">Listing title</th><th onclick="sortEvidence('active-table',2)">Ask</th><th onclick="sortEvidence('active-table',3)">Ship</th><th onclick="sortEvidence('active-table',4)">Total</th><th onclick="sortEvidence('active-table',5)">Date</th><th onclick="sortEvidence('active-table',6)">Grade</th><th onclick="sortEvidence('active-table',7)">Company</th><th onclick="sortEvidence('active-table',8)">Raw</th><th onclick="sortEvidence('active-table',9)">Signed</th><th onclick="sortEvidence('active-table',10)">Score</th><th>Evidence link</th></tr>
         </thead>
         <tbody>
           {active_rows_html}
         </tbody>
       </table>
       <script>
+        const evSortState = {{}};
+        function parseCellValue(txt) {{
+          const t = String(txt || '').trim();
+          const n = Number(t.replace(/[$,%]/g, ''));
+          if (!Number.isNaN(n) && t !== '') return n;
+          const d = Date.parse(t);
+          if (!Number.isNaN(d)) return d;
+          return t.toLowerCase();
+        }}
+        function sortEvidence(tableId, colIdx) {{
+          const table = document.getElementById(tableId);
+          if (!table) return;
+          const tb = table.querySelector('tbody');
+          const rows = Array.from(tb.querySelectorAll('tr'));
+          const key = tableId + ':' + colIdx;
+          const asc = !(evSortState[key]);
+          evSortState[key] = asc;
+          rows.sort((a,b) => {{
+            const av = parseCellValue((a.children[colIdx]||{{}}).textContent || '');
+            const bv = parseCellValue((b.children[colIdx]||{{}}).textContent || '');
+            if (av < bv) return asc ? -1 : 1;
+            if (av > bv) return asc ? 1 : -1;
+            return 0;
+          }});
+          rows.forEach(r => tb.appendChild(r));
+        }}
+        function applyEvidenceFilters() {{
+          const src = (document.getElementById('ev-source')?.value || 'all').toLowerCase();
+          const gw = document.getElementById('ev-grade-window')?.value || 'all';
+          const myGrade = Number("{c.get('grade_numeric') if c.get('grade_numeric') is not None else ''}");
+          const inRange = (g) => {{
+            if (gw === 'all' || Number.isNaN(myGrade)) return true;
+            if (g === null || g === '' || Number.isNaN(Number(g))) return false;
+            const gv = Number(g);
+            if (gw === 'exact') return Math.abs(gv - myGrade) < 0.05;
+            return Math.abs(gv - myGrade) <= 1.0;
+          }};
+          ['sold-table','active-table'].forEach(id => {{
+            const table = document.getElementById(id);
+            if (!table) return;
+            table.querySelectorAll('tbody tr').forEach(tr => {{
+              const s = (tr.getAttribute('data-source') || '').toLowerCase();
+              const g = tr.getAttribute('data-grade');
+              const okSrc = (src === 'all') || s === src;
+              const okGrade = inRange(g);
+              tr.style.display = (okSrc && okGrade) ? '' : 'none';
+            }});
+          }});
+        }}
         (() => {{
           const dots = Array.from(document.querySelectorAll('.chart-dot'));
           function clearHighlight() {{
@@ -1175,6 +1243,12 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
               }}
             }});
           }});
+
+          const srcSel = document.getElementById('ev-source');
+          const gwSel = document.getElementById('ev-grade-window');
+          if (srcSel) srcSel.addEventListener('change', applyEvidenceFilters);
+          if (gwSel) gwSel.addEventListener('change', applyEvidenceFilters);
+          applyEvidenceFilters();
         }})();
       </script>
     </body></html>
@@ -1890,6 +1964,8 @@ def manual_comps_add(
         return RedirectResponse(url=f"{target}{joiner}msg=Price+missing+and+could+not+parse+from+notes", status_code=303)
 
     sold_dt = (sold_date or '').strip() or None
+    if lt == 'sold' and not sold_dt:
+        sold_dt = datetime.now().date().isoformat()
     existing_id = find_comp_for_upsert(conn, comic_id, lt, float(px), sold_dt)
     if existing_id is not None:
         conn.execute(
@@ -1999,7 +2075,7 @@ def manual_comps_import_text(
     updated_existing = 0
     for r in rows:
         row_grade = (default_grade if src == 'shortboxed' and default_grade is not None else r.get('grade_numeric'))
-        row_date = r.get('sold_date')
+        row_date = r.get('sold_date') or (datetime.now().date().isoformat() if lt == 'sold' else None)
         row_price = float(r['price'])
 
         existing_id = find_comp_for_upsert(conn, comic_id, lt, row_price, row_date)
