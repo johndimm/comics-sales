@@ -693,7 +693,7 @@ def comic_evidence(comic_id: int):
 
 
 @app.get("/comics/{comic_id}/evidence", response_class=HTMLResponse)
-def comic_evidence_page(comic_id: int):
+def comic_evidence_page(comic_id: int, msg: str = ""):
     payload = comic_evidence(comic_id)
     if payload.get("error") == "not_found":
         return HTMLResponse(f"<h2>Comic {comic_id} not found</h2>", status_code=404)
@@ -871,6 +871,7 @@ def comic_evidence_page(comic_id: int):
         sold_rows_html += f"""
         <tr id='sold-row-{e.get('comp_id')}' data-comp-id='{e.get('comp_id')}'>
           <td>{e.get('rank') or ''}</td>
+          <td>{escape(e.get('source') or '')}</td>
           <td>{title}</td>
           <td>{fmt_money(e.get('price'))}</td>
           <td>{fmt_money(e.get('shipping'))}</td>
@@ -886,7 +887,7 @@ def comic_evidence_page(comic_id: int):
         """
 
     if not sold_rows_html:
-        sold_rows_html = "<tr><td colspan='12'>No sold evidence rows yet for this comic.</td></tr>"
+        sold_rows_html = "<tr><td colspan='13'>No sold evidence rows yet for this comic.</td></tr>"
 
     active_rows_html = ""
     for e in active_evidence:
@@ -898,6 +899,7 @@ def comic_evidence_page(comic_id: int):
         score = "" if e.get("match_score") is None else f"{float(e.get('match_score')):.2f}"
         active_rows_html += f"""
         <tr id='active-row-{e.get('comp_id')}' data-comp-id='{e.get('comp_id')}'>
+          <td>{escape(e.get('source') or '')}</td>
           <td>{title}</td>
           <td>{fmt_money(e.get('price'))}</td>
           <td>{fmt_money(e.get('shipping'))}</td>
@@ -912,7 +914,7 @@ def comic_evidence_page(comic_id: int):
         </tr>
         """
     if not active_rows_html:
-        active_rows_html = "<tr><td colspan='11'>No active/offer rows yet.</td></tr>"
+        active_rows_html = "<tr><td colspan='12'>No active/offer rows yet.</td></tr>"
 
     sold_chart = render_chart(sold_evidence, c.get("grade_numeric"), c.get("market_price"), "#1d4ed8", "Sold comps curve", "sold")
     active_chart = render_chart(active_evidence, c.get("grade_numeric"), c.get("active_anchor_price"), "#b45309", "Active/offer curve", "active")
@@ -954,6 +956,29 @@ def comic_evidence_page(comic_id: int):
         <div class='pill'><b>Sold rows:</b> {payload.get('sold_count', 0)}</div><div class='pill'><b>Active rows:</b> {payload.get('active_count', 0)}</div>
       </div>
       <div class='card-note' style='margin:8px 0 10px; padding:10px; border:1px solid #ddd; border-radius:8px; background:#fff;'><b>Why this issue matters:</b> {escape(importance)}</div>
+      {f"<div style='margin:8px 0;color:#065f46'><b>{escape(msg)}</b></div>" if msg else ""}
+
+      <details style='margin:8px 0 12px; border:1px solid #ddd; border-radius:8px; background:#fff; padding:8px 10px;'>
+        <summary style='cursor:pointer; font-weight:600;'>Add manual comp for this comic</summary>
+        <form method='post' action='/manual-comps/add' style='margin-top:8px;'>
+          <input type='hidden' name='comic_id' value='{c.get('id')}'>
+          <input type='hidden' name='return_to' value='/comics/{c.get('id')}/evidence'>
+          <div style='display:grid; grid-template-columns: repeat(4, minmax(120px,1fr)); gap:8px;'>
+            <label>Source<br><input name='source' value='covrprice'></label>
+            <label>Type<br><select name='listing_type'><option value='sold'>sold</option><option value='active'>active</option><option value='offer'>offer</option></select></label>
+            <label>Price<br><input name='price' type='number' step='0.01' required></label>
+            <label>Grade<br><input name='grade_numeric' type='number' step='0.1' placeholder='e.g. 7.5'></label>
+            <label>Company<br><input name='grade_company' value='CGC'></label>
+            <label>Sold date<br><input name='sold_date' placeholder='YYYY-MM-DD'></label>
+            <label>Match score<br><input name='match_score' type='number' step='0.01' value='0.97'></label>
+            <label>URL<br><input name='url' placeholder='https://...'></label>
+          </div>
+          <label style='display:block; margin-top:8px;'>Notes / payload<br><input name='notes' placeholder='source notes'></label>
+          <label style='display:inline-block; margin-top:8px;'><input name='recalc' type='checkbox' value='1' checked> recalculate now</label>
+          <button type='submit' style='margin-left:8px;'>Add comp</button>
+        </form>
+      </details>
+
       <div class='muted' style='margin-bottom:6px;'>All photos found for this comic:</div>
       <div class='photos'>{''.join([f'<a href=\"{escape(u)}\" target=\"_blank\"><img src=\"{escape(u)}\" loading=\"lazy\"></a>' for u in photos]) if photos else '<span class=\"muted\">No local photos matched yet.</span>'}</div>
       <div class='charts'>{sold_chart}{active_chart}</div>
@@ -962,7 +987,7 @@ def comic_evidence_page(comic_id: int):
       <div class='table-wrap'>
       <table>
         <thead>
-          <tr><th>#</th><th>Listing title</th><th>Price</th><th>Ship</th><th>Total</th><th>Sold date</th><th>Grade</th><th>Company</th><th>Raw</th><th>Signed</th><th>Score</th><th>Evidence link</th></tr>
+          <tr><th>#</th><th>Source</th><th>Listing title</th><th>Price</th><th>Ship</th><th>Total</th><th>Sold date</th><th>Grade</th><th>Company</th><th>Raw</th><th>Signed</th><th>Score</th><th>Evidence link</th></tr>
         </thead>
         <tbody>
           {sold_rows_html}
@@ -971,7 +996,7 @@ def comic_evidence_page(comic_id: int):
       <h3 style='margin-top:14px;'>eBay Active / Offered Evidence</h3>
       <table>
         <thead>
-          <tr><th>Listing title</th><th>Ask</th><th>Ship</th><th>Total</th><th>Date</th><th>Grade</th><th>Company</th><th>Raw</th><th>Signed</th><th>Score</th><th>Evidence link</th></tr>
+          <tr><th>Source</th><th>Listing title</th><th>Ask</th><th>Ship</th><th>Total</th><th>Date</th><th>Grade</th><th>Company</th><th>Raw</th><th>Signed</th><th>Score</th><th>Evidence link</th></tr>
         </thead>
         <tbody>
           {active_rows_html}
@@ -1686,13 +1711,16 @@ def manual_comps_add(
     is_signed: int = Form(0),
     match_score: float = Form(0.97),
     notes: str = Form('manual ui'),
-    recalc: str = Form('1'),
+    recalc: str | None = Form(None),
+    return_to: str = Form(''),
 ):
     conn = get_conn()
     c = conn.execute("SELECT title, issue FROM comics WHERE id=?", (comic_id,)).fetchone()
     if not c:
         conn.close()
-        return RedirectResponse(url='/manual-comps?msg=Comic+not+found', status_code=303)
+        target = return_to.strip() or '/manual-comps'
+        joiner = '&' if '?' in target else '?'
+        return RedirectResponse(url=f"{target}{joiner}msg=Comic+not+found", status_code=303)
 
     gnum = None
     try:
@@ -1735,7 +1763,9 @@ def manual_comps_add(
         except Exception:
             pass
 
-    return RedirectResponse(url='/manual-comps?msg=Comp+added+and+pricing+updated', status_code=303)
+    target = return_to.strip() or '/manual-comps'
+    joiner = '&' if '?' in target else '?'
+    return RedirectResponse(url=f"{target}{joiner}msg=Comp+added+and+pricing+updated", status_code=303)
 
 
 @app.get('/api-drafts/inventory/{sku}', response_class=JSONResponse)
