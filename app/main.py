@@ -2540,7 +2540,9 @@ def manual_comps_stage_text(
 
     for r in rows:
         row_src = (r.get('source') or src or 'manual').strip().lower()
-        row_grade = (default_grade if row_src == 'shortboxed' and default_grade is not None else r.get('grade_numeric'))
+        # If the selected import source is shortboxed, apply the comic's grade to all staged rows
+        # from this pasted block (even when the row platform is ebay/third_party labels in text).
+        row_grade = (default_grade if src == 'shortboxed' and default_grade is not None else r.get('grade_numeric'))
         row_date = r.get('sold_date') or fallback_date
         row_price = float(r['price'])
         if row_src == 'shortboxed' and lt == 'sold' and not row_date:
