@@ -90,3 +90,5 @@
 {"createdAt": "2026-03-02T18:55:49.413798Z", "offerId": "123902148011", "sku": "BOOKAPI17721468271216", "title": "Mighty Thor #134 (1966) Marvel Comics CGC 5.5", "price": "228.85", "marketplace": "EBAY_US", "revised": true, "premium_pass": true, "description_refresh": true}
 {"createdAt": "2026-03-02T18:55:56.269646Z", "offerId": "123902152011", "sku": "XMEN23API17721468281442", "title": "X-Men #23 (1966) Marvel Comics CGC 5", "price": "148.15", "marketplace": "EBAY_US", "revised": true, "premium_pass": true, "description_refresh": true}
 {"createdAt": "2026-03-03T00:28:37.447889Z", "offerId": "123902152011", "sku": "XMEN23API17721468281442", "title": "X-Men #23 (1966) Marvel Comics CGC 5", "price": "117.60", "marketplace": "EBAY_US", "revised": true, "fmv_correction": true}
+{"createdAt": "2026-03-03T01:54:36.110742Z", "offerId": "122869189011", "price": "229.62", "revised": true, "dashboard_sync": true}
+{"createdAt": "2026-03-03T01:54:39.610271Z", "offerId": "123902148011", "price": "197.22", "revised": true, "dashboard_sync": true}
