@@ -2307,13 +2307,16 @@ def manual_comps_stage_text(
         joiner = '&' if '?' in target else '?'
         return RedirectResponse(url=f"{target}{joiner}msg=Comic+not+found", status_code=303)
 
+    # Always clear staging area for this comic before importing a new block.
+    exec_retry(conn, "DELETE FROM manual_comp_stage WHERE comic_id=?", (comic_id,))
+
     rows = parse_bulk_sales_text(text_block)
     parsed_total = len(rows)
     if not rows:
         conn.close()
         target = return_to.strip() or '/manual-comps'
         joiner = '&' if '?' in target else '?'
-        return RedirectResponse(url=f"{target}{joiner}msg=No+parseable+sales+rows+found", status_code=303)
+        return RedirectResponse(url=f"{target}{joiner}msg=No+parseable+sales+rows+found+(staging+cleared)", status_code=303)
 
     lt = listing_type if listing_type in ('sold', 'active', 'offer') else 'sold'
     src = (source or 'manual').strip().lower()
@@ -2343,9 +2346,6 @@ def manual_comps_stage_text(
         target = return_to.strip() or '/manual-comps'
         joiner = '&' if '?' in target else '?'
         return RedirectResponse(url=f"{target}{joiner}msg=Nothing+staged+(likely+date+parse+failed).+Previous+staging+kept", status_code=303)
-
-    # replace staged rows for same comic/type only after we have valid rows
-    exec_retry(conn, "DELETE FROM manual_comp_stage WHERE comic_id=? AND listing_type=?", (comic_id, lt))
 
     inserted = 0
     src_counts = {}
