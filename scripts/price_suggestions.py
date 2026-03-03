@@ -194,10 +194,11 @@ def main():
                 slab_pts.append((g, top))
             slab_pts.sort(key=lambda t: t[0])
 
-            # If we have certified comps immediately below and above target grade,
-            # enforce interpolation between them (no pegging to lower bucket).
-            below = [p for p in slab_pts if p[0] <= float(tgt_grade)]
-            above = [p for p in slab_pts if p[0] >= float(tgt_grade)]
+            # If we have certified comps strictly below and above target grade,
+            # enforce interpolation between those neighbor buckets.
+            # This prevents exact-grade outliers from pinning FMV to the lower bound.
+            below = [p for p in slab_pts if p[0] < float(tgt_grade)]
+            above = [p for p in slab_pts if p[0] > float(tgt_grade)]
             if below and above:
                 gb, pb = max(below, key=lambda t: t[0])
                 ga, pa = min(above, key=lambda t: t[0])
