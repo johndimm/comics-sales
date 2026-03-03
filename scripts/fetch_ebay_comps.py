@@ -18,6 +18,7 @@ Optional:
 import argparse
 import base64
 import csv
+import io
 import json
 import os
 import re
@@ -28,6 +29,7 @@ from typing import Optional, Dict, Any
 
 import requests
 from dotenv import load_dotenv
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -235,6 +237,74 @@ def likely_modern_high_grade_noise(target_year: Optional[int], comp: Dict[str, A
         return True
 
     return False
+
+
+def _title_prefix(title: str) -> Optional[str]:
+    t = (title or '').strip().lower()
+    if t == 'x-men':
+        return 'xmen'
+    if t == 'fantastic four':
+        return 'ff'
+    if t == 'amazing spider-man':
+        return 'asm'
+    if t == 'silver surfer':
+        return 'ss'
+    if t == 'mighty thor':
+        return 'thor'
+    return None
+
+
+def _dhash_bytes(img_bytes: bytes, hash_size: int = 8) -> int:
+    img = Image.open(io.BytesIO(img_bytes)).convert('L').resize((hash_size + 1, hash_size), Image.Resampling.LANCZOS)
+    pixels = list(img.getdata())
+    row_len = hash_size + 1
+    value = 0
+    for y in range(hash_size):
+        row = pixels[y * row_len : (y + 1) * row_len]
+        for x in range(hash_size):
+            value <<= 1
+            value |= 1 if row[x] > row[x + 1] else 0
+    return value
+
+
+def _hamming(a: int, b: int) -> int:
+    return (a ^ b).bit_count()
+
+
+def _reference_cover_hash(target: Dict[str, Any]) -> Optional[int]:
+    prefix = _title_prefix(str(target.get('title') or ''))
+    issue = str(target.get('issue') or '').strip()
+    if not prefix or not issue:
+        return None
+    m = re.search(r'\d+', issue)
+    if not m:
+        return None
+    issue_num = str(int(m.group(0)))
+    p = ROOT / 'data' / 'cgc-photos' / f'{prefix}{issue_num}_OBV.jpg'
+    if not p.exists():
+        return None
+    try:
+        return _dhash_bytes(p.read_bytes())
+    except Exception:
+        return None
+
+
+def _remote_image_hash(url: str, cache: Dict[str, Optional[int]]) -> Optional[int]:
+    if not url:
+        return None
+    if url in cache:
+        return cache[url]
+    try:
+        r = requests.get(url, timeout=20)
+        if r.status_code != 200 or not r.content:
+            cache[url] = None
+            return None
+        h = _dhash_bytes(r.content)
+        cache[url] = h
+        return h
+    except Exception:
+        cache[url] = None
+        return None
 
 
 def similarity_score(target_grade: Optional[float], target_is_slabbed: int, comp: Dict[str, Any]) -> float:
@@ -461,7 +531,14 @@ def get_targets(max_targets: Optional[int]):
     return out
 
 
-def upsert_api_comps(limit: int = 50, max_targets: Optional[int] = None, min_score: float = 0.45, include_active: bool = False):
+def upsert_api_comps(
+    limit: int = 50,
+    max_targets: Optional[int] = None,
+    min_score: float = 0.45,
+    include_active: bool = False,
+    active_photo_override: bool = False,
+    photo_hash_threshold: int = 16,
+):
     token = get_oauth_token()
     own_markers = get_own_seller_markers()
     targets = get_targets(max_targets)
@@ -473,9 +550,13 @@ def upsert_api_comps(limit: int = 50, max_targets: Optional[int] = None, min_sco
     inserted = 0
     kept = 0
 
+    image_hash_cache: Dict[str, Optional[int]] = {}
+
     for t in targets:
-        queries = query_candidates(t['title'], t['issue'], t['year'])
+        td = dict(t)
+        queries = query_candidates(td['title'], td['issue'], td['year'])
         seen_keys = set()
+        ref_hash = _reference_cover_hash(td) if active_photo_override else None
 
         def store_item(item, listing_type: str, q: str):
             nonlocal kept, inserted
@@ -497,7 +578,13 @@ def upsert_api_comps(limit: int = 50, max_targets: Optional[int] = None, min_sco
             parsed["_title"] = comp_title
             score = similarity_score(t["grade_numeric"], int(t["is_slabbed"] or 0), parsed)
             if score < min_score:
-                return
+                if listing_type == "active" and active_photo_override and ref_hash is not None:
+                    image_url = ((item.get("image") or {}).get("imageUrl")) or ""
+                    img_hash = _remote_image_hash(image_url, image_hash_cache)
+                    if img_hash is None or _hamming(ref_hash, img_hash) > int(photo_hash_threshold):
+                        return
+                else:
+                    return
 
             price_val = (((item.get("price") or {}).get("value")) or None)
             if price_val is None:
@@ -594,6 +681,8 @@ def main():
     ap.add_argument("--csv", help="Path to eBay sold comps CSV export")
     ap.add_argument("--api", action="store_true", help="Fetch sold comps from eBay Browse API")
     ap.add_argument("--include-active", action="store_true", help="Also ingest active listings for anchor-price signal")
+    ap.add_argument("--active-photo-override", action="store_true", help="For active listings, keep low-score rows when cover photo matches reference cover")
+    ap.add_argument("--photo-hash-threshold", type=int, default=16, help="Max image hash Hamming distance for photo override")
     ap.add_argument("--limit", type=int, default=50, help="Results per comic query in API mode")
     ap.add_argument("--max-targets", type=int, default=None, help="Cap number of inventory comics to process")
     ap.add_argument("--min-score", type=float, default=0.45, help="Minimum similarity score to keep a comp")
@@ -604,7 +693,14 @@ def main():
         return
 
     if args.api:
-        upsert_api_comps(limit=args.limit, max_targets=args.max_targets, min_score=args.min_score, include_active=args.include_active)
+        upsert_api_comps(
+            limit=args.limit,
+            max_targets=args.max_targets,
+            min_score=args.min_score,
+            include_active=args.include_active,
+            active_photo_override=args.active_photo_override,
+            photo_hash_threshold=args.photo_hash_threshold,
+        )
         return
 
     print("No mode selected. Use --csv <file> or --api")
