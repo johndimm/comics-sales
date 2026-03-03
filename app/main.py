@@ -2295,6 +2295,7 @@ def manual_comps_stage_text(
         return RedirectResponse(url=f"{target}{joiner}msg=Comic+not+found", status_code=303)
 
     rows = parse_bulk_sales_text(text_block)
+    parsed_total = len(rows)
     if not rows:
         conn.close()
         target = return_to.strip() or '/manual-comps'
@@ -2334,7 +2335,9 @@ def manual_comps_stage_text(
     exec_retry(conn, "DELETE FROM manual_comp_stage WHERE comic_id=? AND listing_type=?", (comic_id, lt))
 
     inserted = 0
+    src_counts = {}
     for row_src, row_grade, row_price, row_date, raw_line in to_stage:
+        src_counts[row_src] = src_counts.get(row_src, 0) + 1
         exec_retry(
             conn,
             """
@@ -2348,9 +2351,10 @@ def manual_comps_stage_text(
     conn.commit()
     conn.close()
 
+    breakdown = ','.join(f"{k}:{v}" for k,v in sorted(src_counts.items()))
     target = return_to.strip() or '/manual-comps'
     joiner = '&' if '?' in target else '?'
-    return RedirectResponse(url=f"{target}{joiner}msg=Staged+{inserted}+rows,+missing_date+{skipped_missing_date}", status_code=303)
+    return RedirectResponse(url=f"{target}{joiner}msg=Parsed+{parsed_total},+staged+{inserted},+missing_date+{skipped_missing_date},+sources+{breakdown}", status_code=303)
 
 
 @app.post('/manual-comps/merge-staged')
