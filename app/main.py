@@ -174,7 +174,9 @@ def parse_bulk_sales_text(block: str):
         'jul': '07', 'aug': '08', 'sep': '09', 'oct': '10', 'nov': '11', 'dec': '12'
     }
 
-    text = (block or '').strip()
+    text = (block or '')
+    text = text.replace('\u00a0', ' ').replace('–', '-').replace('—', '-')
+    text = re.sub(r'\s+', ' ', text).strip() if '\n' not in text else text.strip()
     if not text:
         return rows
 
@@ -225,6 +227,30 @@ def parse_bulk_sales_text(block: str):
             src = 'third_party'
 
         rows.append({"price": price, "sold_date": sold_date, "grade_numeric": grade, "raw_line": line, "source": src})
+
+    # Fallback: if still tiny parse count but lots of $ signs, force segment extraction.
+    if len(rows) <= 3 and text.count('$') >= 6:
+        segs = re.split(r'(?=(?:eBay|Shortboxed|Third Party)\s*[-])', text, flags=re.I)
+        if len(segs) > len(rows):
+            rows2 = []
+            for seg in segs:
+                seg = seg.strip()
+                if '$' not in seg:
+                    continue
+                p = re.search(r"\$\s*([\d,]+(?:\.\d{1,2})?)", seg)
+                if not p:
+                    continue
+                try:
+                    price = float(p.group(1).replace(',', ''))
+                except Exception:
+                    continue
+                sd = parse_date_from_text(seg)
+                ll = seg.lower()
+                src = 'shortboxed' if 'shortboxed' in ll else ('ebay' if 'ebay' in ll else ('third_party' if 'third party' in ll else None))
+                rows2.append({"price": price, "sold_date": sd, "grade_numeric": None, "raw_line": seg, "source": src})
+            if len(rows2) > len(rows):
+                rows = rows2
+
     return rows
 
 
