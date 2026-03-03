@@ -222,7 +222,31 @@ def parse_bulk_sales_text(block: str):
         chunks = re.split(r'(?=(?:eBay|Shortboxed|Third Party)\s*[\-–])', text, flags=re.I)
         lines = [c.strip() for c in chunks if c and '$' in c]
 
+    pending_grade = None
     for line in lines:
+        lnorm = line.lower()
+
+        # Skip header/summary lines that are not actual sales rows.
+        if 'fmv |' in lnorm or 'most common condition' in lnorm or 'see sales data' in lnorm:
+            # But keep grade context if present.
+            r_ctx = re.search(r"\b(\d\.\d)\s*-\s*(\d\.\d)\b", line)
+            s_ctx = re.search(r"\b(10\.0|9\.[0-9]|8\.[0-9]|7\.[0-9]|6\.[0-9]|5\.[0-9]|4\.[0-9]|3\.[0-9]|2\.[0-9]|1\.[0-9]|0\.[0-9])\b", line)
+            if r_ctx:
+                pending_grade = round((float(r_ctx.group(1)) + float(r_ctx.group(2))) / 2, 2)
+            elif s_ctx:
+                pending_grade = float(s_ctx.group(1))
+            continue
+
+        # Capture grade context from lines that may have no prices (columnar copy/paste).
+        if '$' not in line:
+            r_ctx = re.search(r"\b(\d\.\d)\s*-\s*(\d\.\d)\b", line)
+            s_ctx = re.search(r"\b(10\.0|9\.[0-9]|8\.[0-9]|7\.[0-9]|6\.[0-9]|5\.[0-9]|4\.[0-9]|3\.[0-9]|2\.[0-9]|1\.[0-9]|0\.[0-9])\b", line)
+            if r_ctx:
+                pending_grade = round((float(r_ctx.group(1)) + float(r_ctx.group(2))) / 2, 2)
+            elif s_ctx:
+                pending_grade = float(s_ctx.group(1))
+            continue
+
         price_vals = re.findall(r"\$\s*([\d,]+(?:\.\d{1,2})?)", line)
         if not price_vals:
             continue
@@ -250,8 +274,14 @@ def parse_bulk_sales_text(block: str):
                 yy = dm2.group(3)
                 sold_date = f"{yy}-{mon}-{dd}"
 
-        gm = re.search(r"\b(10\.0|9\.[0-9]|8\.[0-9]|7\.[0-9]|6\.[0-9]|5\.[0-9]|4\.[0-9]|3\.[0-9]|2\.[0-9]|1\.[0-9]|0\.[0-9])\b", line)
-        grade = float(gm.group(1)) if gm else None
+        # Grade from line (single or range), with context fallback for columnar pastes.
+        gr = re.search(r"\b(\d\.\d)\s*-\s*(\d\.\d)\b", line)
+        if gr:
+            grade = round((float(gr.group(1)) + float(gr.group(2))) / 2, 2)
+        else:
+            gm = re.search(r"\b(10\.0|9\.[0-9]|8\.[0-9]|7\.[0-9]|6\.[0-9]|5\.[0-9]|4\.[0-9]|3\.[0-9]|2\.[0-9]|1\.[0-9]|0\.[0-9])\b", line)
+            grade = float(gm.group(1)) if gm else pending_grade
+        pending_grade = None
 
         src = None
         ll = line.lower()
