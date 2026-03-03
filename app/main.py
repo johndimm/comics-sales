@@ -259,6 +259,17 @@ def photo_candidates(title: str | None, issue: str | None, marvel_id: str | None
 
     title_tokens = [t for t in re.findall(r"[a-z0-9]+", t) if len(t) >= 3]
 
+    # Safety: for unknown/non-mapped series, avoid broad filesystem guessing.
+    # Only show photos from explicit sources (PGM folders, v2 image map, Marvel thumb).
+    if not prefix:
+        seen = set()
+        out = []
+        for u in cands:
+            if u and u not in seen:
+                out.append(u)
+                seen.add(u)
+        return out
+
     for p in _all_local_photo_paths():
         name = p.stem.lower()
         full = str(p).lower()
