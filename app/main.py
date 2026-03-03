@@ -200,7 +200,7 @@ def parse_bulk_sales_text(block: str):
                 sold_date = f"{yy}-{mm}-{dd}"
         else:
             # e.g. "Dec 14, 2025"
-            dm2 = re.search(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2}),\s*(\d{4})\b", line, re.I)
+            dm2 = re.search(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})(?:,)?\s+(\d{4})\b", line, re.I)
             if dm2:
                 mon = month_map.get(dm2.group(1).lower()[:3])
                 dd = dm2.group(2).zfill(2)
@@ -2304,9 +2304,6 @@ def manual_comps_stage_text(
     lt = listing_type if listing_type in ('sold', 'active', 'offer') else 'sold'
     src = (source or 'manual').strip().lower()
 
-    # replace staged rows for same comic/type to avoid stale preview
-    exec_retry(conn, "DELETE FROM manual_comp_stage WHERE comic_id=? AND listing_type=?", (comic_id, lt))
-
     default_grade = None
     try:
         default_grade = float(c['grade_numeric']) if c['grade_numeric'] is not None else None
@@ -2314,7 +2311,7 @@ def manual_comps_stage_text(
         default_grade = None
 
     fallback_date = (default_sold_date or '').strip() or None
-    inserted = 0
+    to_stage = []
     skipped_missing_date = 0
 
     for r in rows:
@@ -2325,13 +2322,26 @@ def manual_comps_stage_text(
         if row_src == 'shortboxed' and lt == 'sold' and not row_date:
             skipped_missing_date += 1
             continue
+        to_stage.append((row_src, row_grade, row_price, row_date, r.get('raw_line') or 'bulk import'))
+
+    if not to_stage:
+        conn.close()
+        target = return_to.strip() or '/manual-comps'
+        joiner = '&' if '?' in target else '?'
+        return RedirectResponse(url=f"{target}{joiner}msg=Nothing+staged+(likely+date+parse+failed).+Previous+staging+kept", status_code=303)
+
+    # replace staged rows for same comic/type only after we have valid rows
+    exec_retry(conn, "DELETE FROM manual_comp_stage WHERE comic_id=? AND listing_type=?", (comic_id, lt))
+
+    inserted = 0
+    for row_src, row_grade, row_price, row_date, raw_line in to_stage:
         exec_retry(
             conn,
             """
             INSERT INTO manual_comp_stage (comic_id, source, listing_type, grade_company, grade_numeric, price, sold_date, raw_line)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (comic_id, row_src, lt, (grade_company or '').strip() or None, row_grade, row_price, row_date, r.get('raw_line') or 'bulk import'),
+            (comic_id, row_src, lt, (grade_company or '').strip() or None, row_grade, row_price, row_date, raw_line),
         )
         inserted += 1
 
