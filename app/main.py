@@ -223,6 +223,7 @@ def parse_bulk_sales_text(block: str):
         lines = [c.strip() for c in chunks if c and '$' in c]
 
     pending_grade = None
+    last_ungraded_idx = None
     for line in lines:
         lnorm = line.lower()
 
@@ -241,10 +242,21 @@ def parse_bulk_sales_text(block: str):
         if '$' not in line:
             r_ctx = re.search(r"\b(\d\.\d)\s*-\s*(\d\.\d)\b", line)
             s_ctx = re.search(r"\b(10\.0|9\.[0-9]|8\.[0-9]|7\.[0-9]|6\.[0-9]|5\.[0-9]|4\.[0-9]|3\.[0-9]|2\.[0-9]|1\.[0-9]|0\.[0-9])\b", line)
+            parsed_grade = None
             if r_ctx:
-                pending_grade = round((float(r_ctx.group(1)) + float(r_ctx.group(2))) / 2, 2)
+                parsed_grade = round((float(r_ctx.group(1)) + float(r_ctx.group(2))) / 2, 2)
             elif s_ctx:
-                pending_grade = float(s_ctx.group(1))
+                parsed_grade = float(s_ctx.group(1))
+
+            # If prior sale row had no grade, apply this grade retroactively.
+            if parsed_grade is not None and last_ungraded_idx is not None and 0 <= last_ungraded_idx < len(rows):
+                if rows[last_ungraded_idx].get('grade_numeric') is None:
+                    rows[last_ungraded_idx]['grade_numeric'] = parsed_grade
+                    last_ungraded_idx = None
+                else:
+                    pending_grade = parsed_grade
+            else:
+                pending_grade = parsed_grade if parsed_grade is not None else pending_grade
             continue
 
         price_vals = re.findall(r"\$\s*([\d,]+(?:\.\d{1,2})?)", line)
@@ -293,6 +305,10 @@ def parse_bulk_sales_text(block: str):
             src = 'third_party'
 
         rows.append({"price": price, "sold_date": sold_date, "grade_numeric": grade, "raw_line": line, "source": src})
+        if grade is None:
+            last_ungraded_idx = len(rows) - 1
+        else:
+            last_ungraded_idx = None
 
     # CovrPrice-style table extractor (works even when pasted as one long line).
     covr_rows = []
