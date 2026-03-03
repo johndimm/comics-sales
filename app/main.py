@@ -8,6 +8,7 @@ import json
 import re
 import csv
 import math
+import subprocess
 from app.db import get_conn
 from dotenv import load_dotenv
 import os
@@ -1582,6 +1583,161 @@ def favicon():
     return Response(status_code=204)
 
 
+@app.get('/manual-comps', response_class=HTMLResponse)
+def manual_comps_page(msg: str = ""):
+    conn = get_conn()
+    comics = conn.execute(
+        """
+        SELECT id, title, issue, year, grade_numeric
+        FROM comics
+        WHERE status IN ('unlisted','drafted')
+        ORDER BY title, issue_sort
+        LIMIT 800
+        """
+    ).fetchall()
+    conn.close()
+
+    opts = []
+    for c in comics:
+        label = f"{c['title']} #{c['issue']} ({c['year'] or 'n/a'})"
+        if c['grade_numeric'] is not None:
+            label += f" CGC {c['grade_numeric']}"
+        opts.append(f"<option value='{c['id']}'>{escape(label)}</option>")
+
+    msg_html = f"<div style='margin:8px 0;color:#065f46'>{escape(msg)}</div>" if msg else ""
+
+    return f"""
+    <html><head><title>Manual Comps Intake</title>
+    <style>
+      body {{ font-family: Inter, system-ui, Arial; margin: 22px; background:#f8fafc; color:#111827; }}
+      .card {{ background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:14px; max-width:900px; }}
+      label {{ display:block; font-size:12px; color:#6b7280; margin-top:8px; }}
+      input, select, textarea {{ width:100%; padding:8px; border:1px solid #d1d5db; border-radius:8px; margin-top:4px; }}
+      .row {{ display:grid; grid-template-columns: repeat(3, minmax(120px, 1fr)); gap:10px; }}
+      .row2 {{ display:grid; grid-template-columns: repeat(2, minmax(120px, 1fr)); gap:10px; }}
+      button {{ margin-top:12px; padding:9px 12px; border-radius:8px; border:1px solid #111827; background:#111827; color:#fff; cursor:pointer; }}
+      a {{ color:#1d4ed8; text-decoration:none; }}
+    </style></head><body>
+      <div><a href='/'>← Dashboard</a></div>
+      <h2>Manual comps intake</h2>
+      <div class='card'>
+        <div>Add external comps (CovrPrice / Shortboxed / auctions) directly into pricing.</div>
+        {msg_html}
+        <form method='post' action='/manual-comps/add'>
+          <label>Comic in inventory</label>
+          <select name='comic_id' required>
+            <option value=''>-- choose --</option>
+            {''.join(opts)}
+          </select>
+
+          <div class='row'>
+            <label>Source<input name='source' value='covrprice' /></label>
+            <label>Listing type
+              <select name='listing_type'>
+                <option value='sold' selected>sold</option>
+                <option value='active'>active</option>
+                <option value='offer'>offer</option>
+              </select>
+            </label>
+            <label>Price (USD)<input name='price' type='number' step='0.01' required /></label>
+          </div>
+
+          <div class='row'>
+            <label>Grade numeric<input name='grade_numeric' type='number' step='0.1' placeholder='e.g. 7.5' /></label>
+            <label>Grade company<input name='grade_company' value='CGC' /></label>
+            <label>Sold date<input name='sold_date' placeholder='YYYY-MM-DD' /></label>
+          </div>
+
+          <div class='row2'>
+            <label>URL<input name='url' placeholder='https://...' /></label>
+            <label>Title override (optional)<input name='comp_title' placeholder='Listing title if useful' /></label>
+          </div>
+
+          <div class='row'>
+            <label>Is raw (0/1)<input name='is_raw' type='number' min='0' max='1' value='0' /></label>
+            <label>Is signed (0/1)<input name='is_signed' type='number' min='0' max='1' value='0' /></label>
+            <label>Match score<input name='match_score' type='number' step='0.01' value='0.97' /></label>
+          </div>
+
+          <label>Notes / payload
+            <textarea name='notes' rows='3' placeholder='source notes, row text, provenance'></textarea>
+          </label>
+
+          <label><input name='recalc' type='checkbox' value='1' checked style='width:auto; margin-right:6px;'>Recalculate prices now</label>
+          <button type='submit'>Add comp</button>
+        </form>
+      </div>
+    </body></html>
+    """
+
+
+@app.post('/manual-comps/add')
+def manual_comps_add(
+    comic_id: int = Form(...),
+    source: str = Form('manual'),
+    listing_type: str = Form('sold'),
+    price: float = Form(...),
+    grade_numeric: str = Form(''),
+    grade_company: str = Form(''),
+    sold_date: str = Form(''),
+    url: str = Form(''),
+    comp_title: str = Form(''),
+    is_raw: int = Form(0),
+    is_signed: int = Form(0),
+    match_score: float = Form(0.97),
+    notes: str = Form('manual ui'),
+    recalc: str = Form('1'),
+):
+    conn = get_conn()
+    c = conn.execute("SELECT title, issue FROM comics WHERE id=?", (comic_id,)).fetchone()
+    if not c:
+        conn.close()
+        return RedirectResponse(url='/manual-comps?msg=Comic+not+found', status_code=303)
+
+    gnum = None
+    try:
+        gnum = float(grade_numeric) if str(grade_numeric).strip() else None
+    except Exception:
+        gnum = None
+
+    lt = listing_type if listing_type in ('sold', 'active', 'offer') else 'sold'
+    conn.execute(
+        """
+        INSERT INTO market_comps
+        (comic_id, source, listing_type, title, issue, grade_numeric, grade_company,
+         is_raw, is_signed, price, shipping, sold_date, url, match_score, raw_payload)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+        """,
+        (
+            comic_id,
+            (source or 'manual').strip().lower(),
+            lt,
+            (comp_title or c['title']).strip(),
+            c['issue'],
+            gnum,
+            (grade_company or '').strip() or None,
+            1 if int(is_raw or 0) else 0,
+            1 if int(is_signed or 0) else 0,
+            float(price),
+            (sold_date or '').strip() or None,
+            (url or '').strip() or None,
+            float(match_score or 0.97),
+            (notes or 'manual ui').strip(),
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    if recalc:
+        try:
+            root = Path(__file__).resolve().parents[1]
+            subprocess.run(["python3", str(root / "scripts" / "price_suggestions.py")], cwd=str(root), check=False)
+        except Exception:
+            pass
+
+    return RedirectResponse(url='/manual-comps?msg=Comp+added+and+pricing+updated', status_code=303)
+
+
 @app.get('/api-drafts/inventory/{sku}', response_class=JSONResponse)
 def api_draft_inventory_proxy(sku: str):
     token = _ebay_refresh_token()
@@ -1686,9 +1842,10 @@ def dashboard():
       <details class='card' style='margin: 0 0 10px;'>
         <summary style='cursor:pointer; font-weight:600;'>More controls</summary>
         <div style='margin-top:10px;'>
-      <div style='margin-bottom:10px; display:flex; gap:8px; align-items:center;'>
+      <div style='margin-bottom:10px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;'>
         <a href='/api-drafts'><button type='button'>View API Drafts</button></a>
-        <span class='muted'>Open offer drafts created via eBay API</span>
+        <a href='/manual-comps'><button type='button'>Manual Comps Intake</button></a>
+        <span class='muted'>Open offer drafts or add external comps (CovrPrice/Shortboxed).</span>
       </div>
 
       <div class='preset-wrap'>
