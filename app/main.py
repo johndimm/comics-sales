@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Query, Form
+from fastapi import FastAPI, Query, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from html import escape, unescape
@@ -1270,9 +1270,9 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         </form>
       </details>
 
-      <details {staged_open} style='margin:8px 0 12px; border:1px solid #ddd; border-radius:8px; background:#fff; padding:8px 10px;'>
-        <summary style='cursor:pointer; font-weight:600;'>Stage pasted sales block (Shortboxed/CovrPrice) · currently staged: {staged_unique_count} (raw rows: {staged_count})</summary>
-        <form method='post' action='/manual-comps/stage-text' style='margin-top:8px;'>
+      <details id='stage-block-details' {staged_open} style='margin:8px 0 12px; border:1px solid #ddd; border-radius:8px; background:#fff; padding:8px 10px;'>
+        <summary id='stage-block-summary' style='cursor:pointer; font-weight:600;'>Stage pasted sales block (Shortboxed/CovrPrice) · currently staged: {staged_unique_count} (raw rows: {staged_count})</summary>
+        <form id='stage-text-form' method='post' action='/manual-comps/stage-text' style='margin-top:8px;'>
           <input type='hidden' name='comic_id' value='{c.get('id')}'>
           <input type='hidden' name='return_to' value='/comics/{c.get('id')}/evidence'>
           <div style='display:grid; grid-template-columns: repeat(4, minmax(120px,1fr)); gap:8px;'>
@@ -1289,14 +1289,15 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             <label>Default sold date (optional)<br><input name='default_sold_date' placeholder='YYYY-MM-DD'></label>
           </div>
           <label style='display:block; margin-top:8px;'>Paste sales lines (one per line or whole block)</label>
-          <textarea name='text_block' rows='8' style='width:100%;' placeholder='Example: 7.5 Very Fine- [VF-] $77 $71 11/27/25'></textarea>
-          <button type='submit' style='margin-left:8px;'>Extract to Stage</button>
+          <textarea id='stage-text-block' name='text_block' rows='8' style='width:100%;' placeholder='Example: 7.5 Very Fine- [VF-] $77 $71 11/27/25'></textarea>
+          <button id='stage-text-submit' type='submit' style='margin-left:8px;'>Extract to Stage</button>
+          <div id='stage-text-msg' style='margin-top:8px; color:#065f46;'></div>
         </form>
 
         <div style='margin-top:10px;'><b>Staged rows (not merged yet)</b></div>
         <table style='margin-top:6px; width:100%; border-collapse:collapse;'>
           <thead><tr><th>Source</th><th>Platform</th><th>Type</th><th>Price</th><th>Date</th><th>Grade</th><th>Company</th><th>Raw line</th></tr></thead>
-          <tbody>{staged_rows_html}</tbody>
+          <tbody id='stage-rows-body'>{staged_rows_html}</tbody>
         </table>
 
         <form method='post' action='/manual-comps/merge-staged' style='margin-top:8px;'>
@@ -1305,6 +1306,74 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
           <button type='submit'>Merge staged rows into evidence</button>
         </form>
       </details>
+
+      <script>
+        (function() {{
+          const form = document.getElementById('stage-text-form');
+          if (!form) return;
+          const details = document.getElementById('stage-block-details');
+          const summary = document.getElementById('stage-block-summary');
+          const tbody = document.getElementById('stage-rows-body');
+          const textarea = document.getElementById('stage-text-block');
+          const msg = document.getElementById('stage-text-msg');
+          const submitBtn = document.getElementById('stage-text-submit');
+
+          function esc(v) {{
+            return String(v ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+          }}
+
+          function money(v) {{
+            const n = Number(v);
+            if (!Number.isFinite(n)) return '';
+            return '$' + n.toFixed(2);
+          }}
+
+          function renderRows(rows) {{
+            if (!tbody) return;
+            if (!rows || !rows.length) {{
+              tbody.innerHTML = "<tr><td colspan='8'>No staged imports yet for this comic.</td></tr>";
+              return;
+            }}
+            tbody.innerHTML = rows.map((r) =>
+              `<tr><td>${{esc(r.source)}}</td><td>${{esc(r.platform)}}</td><td>${{esc(r.listing_type)}}</td><td>${{money(r.price)}}</td><td>${{esc(r.sold_date)}}</td><td>${{esc(r.grade_numeric)}}</td><td>${{esc(r.grade_company)}}</td><td>${{esc((r.raw_line || '').slice(0, 200))}}</td></tr>`
+            ).join('');
+          }}
+
+          function updateSummary(uniqueCount, rawCount) {{
+            if (!summary) return;
+            summary.textContent = `Stage pasted sales block (Shortboxed/CovrPrice) · currently staged: ${{uniqueCount}} (raw rows: ${{rawCount}})`;
+          }}
+
+          form.addEventListener('submit', async (e) => {{
+            e.preventDefault();
+            if (details) details.open = true;
+            if (submitBtn) submitBtn.disabled = true;
+            if (msg) {{ msg.style.color = '#065f46'; msg.textContent = 'Extracting…'; }}
+
+            try {{
+              const fd = new FormData(form);
+              const res = await fetch('/manual-comps/stage-text', {{
+                method: 'POST',
+                body: fd,
+                headers: {{ 'Accept': 'application/json', 'X-Requested-With': 'fetch' }}
+              }});
+              const data = await res.json();
+              if (!res.ok || !data?.ok) {{
+                throw new Error(data?.error || data?.message || `HTTP ${{res.status}}`);
+              }}
+              renderRows(data.staged_rows || []);
+              updateSummary(Number(data.staged_unique_count || 0), Number(data.staged_count || 0));
+              if (textarea) textarea.value = '';
+              if (msg) {{ msg.style.color = '#065f46'; msg.textContent = data.message || 'Staged'; }}
+            }} catch (err) {{
+              if (msg) {{ msg.style.color = '#b91c1c'; msg.textContent = `Stage failed: ${{String(err?.message || err)}}`; }}
+            }} finally {{
+              if (submitBtn) submitBtn.disabled = false;
+              if (details) details.open = true;
+            }}
+          }});
+        }})();
+      </script>
 
       <div class='muted' style='margin-bottom:6px;'>All photos found for this comic:</div>
       <div class='photos'>{''.join([f'<a href=\"{escape(u)}\" target=\"_blank\"><img src=\"{escape(u)}\" loading=\"lazy\"></a>' for u in photos]) if photos else '<span class=\"muted\">No local photos matched yet.</span>'}</div>
@@ -2354,6 +2423,7 @@ def manual_comps_add(
 
 @app.post('/manual-comps/stage-text')
 def manual_comps_stage_text(
+    request: Request,
     comic_id: int = Form(...),
     source: str = Form('manual'),
     listing_type: str = Form('sold'),
@@ -2364,9 +2434,14 @@ def manual_comps_stage_text(
 ):
     conn = get_conn()
     ensure_manual_stage_table(conn)
+    accept = (request.headers.get('accept') or '').lower()
+    xrw = (request.headers.get('x-requested-with') or '').lower()
+    wants_json = ('application/json' in accept) or (xrw == 'fetch')
     c = conn.execute("SELECT title, issue, grade_numeric FROM comics WHERE id=?", (comic_id,)).fetchone()
     if not c:
         conn.close()
+        if wants_json:
+            return JSONResponse({"ok": False, "error": "Comic not found"}, status_code=404)
         target = return_to.strip() or '/manual-comps'
         joiner = '&' if '?' in target else '?'
         return RedirectResponse(url=f"{target}{joiner}msg=Comic+not+found", status_code=303)
@@ -2377,6 +2452,21 @@ def manual_comps_stage_text(
     rows = parse_bulk_sales_text(text_block)
     parsed_total = len(rows)
     if not rows:
+        conn.commit()
+        if wants_json:
+            staged_rows = []
+            conn.close()
+            return JSONResponse({
+                "ok": True,
+                "message": "No parseable sales rows found (staging cleared)",
+                "staged_count": 0,
+                "staged_unique_count": 0,
+                "staged_rows": staged_rows,
+                "parsed_total": parsed_total,
+                "inserted": 0,
+                "skipped_missing_date": 0,
+                "sources": "",
+            })
         conn.close()
         target = return_to.strip() or '/manual-comps'
         joiner = '&' if '?' in target else '?'
@@ -2406,6 +2496,21 @@ def manual_comps_stage_text(
         to_stage.append((row_src, row_grade, row_price, row_date, r.get('raw_line') or 'bulk import'))
 
     if not to_stage:
+        conn.commit()
+        if wants_json:
+            staged_rows = []
+            conn.close()
+            return JSONResponse({
+                "ok": True,
+                "message": "Nothing staged (likely date parse failed). Staging cleared",
+                "staged_count": 0,
+                "staged_unique_count": 0,
+                "staged_rows": staged_rows,
+                "parsed_total": parsed_total,
+                "inserted": 0,
+                "skipped_missing_date": skipped_missing_date,
+                "sources": "",
+            })
         conn.close()
         target = return_to.strip() or '/manual-comps'
         joiner = '&' if '?' in target else '?'
@@ -2426,9 +2531,56 @@ def manual_comps_stage_text(
         inserted += 1
 
     conn.commit()
-    conn.close()
 
     breakdown = ','.join(f"{k}:{v}" for k,v in sorted(src_counts.items()))
+    if wants_json:
+        staged = conn.execute(
+            """
+            SELECT source, platform, listing_type, price, sold_date, grade_numeric, grade_company, raw_line
+            FROM manual_comp_stage
+            WHERE comic_id=?
+            ORDER BY id
+            """,
+            (comic_id,),
+        ).fetchall()
+        seen_stage = set()
+        staged_rows = []
+        for s in staged:
+            key = (
+                str(s['source'] or '').lower(),
+                str(s['platform'] or '').lower(),
+                str(s['listing_type'] or '').lower(),
+                float(s['price'] or 0),
+                str(s['sold_date'] or ''),
+                float(s['grade_numeric']) if s['grade_numeric'] is not None else None,
+            )
+            if key in seen_stage:
+                continue
+            seen_stage.add(key)
+            staged_rows.append({
+                "source": s['source'] or '',
+                "platform": s['platform'] or '',
+                "listing_type": s['listing_type'] or '',
+                "price": s['price'],
+                "sold_date": s['sold_date'] or '',
+                "grade_numeric": s['grade_numeric'],
+                "grade_company": s['grade_company'] or '',
+                "raw_line": s['raw_line'] or '',
+            })
+        conn.close()
+        return JSONResponse({
+            "ok": True,
+            "message": f"Parsed {parsed_total}, staged {inserted}, missing_date {skipped_missing_date}, sources {breakdown}",
+            "staged_count": len(staged),
+            "staged_unique_count": len(staged_rows),
+            "staged_rows": staged_rows,
+            "parsed_total": parsed_total,
+            "inserted": inserted,
+            "skipped_missing_date": skipped_missing_date,
+            "sources": breakdown,
+        })
+
+    conn.close()
     target = return_to.strip() or '/manual-comps'
     joiner = '&' if '?' in target else '?'
     return RedirectResponse(url=f"{target}{joiner}msg=Parsed+{parsed_total},+staged+{inserted},+missing_date+{skipped_missing_date},+sources+{breakdown}", status_code=303)
