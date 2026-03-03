@@ -919,6 +919,52 @@ def comic_evidence(comic_id: int):
         (comic_id,),
     ).fetchall()
 
+    # Fallback: if suggestion evidence is empty/stale, still show sold rows from market_comps.
+    if not sold_rows:
+        sold_rows = conn.execute(
+            """
+            WITH ranked AS (
+              SELECT
+                NULL AS rank,
+                mc.id AS comp_id,
+                mc.title,
+                mc.issue,
+                mc.price,
+                mc.shipping,
+                mc.sold_date,
+                mc.grade_numeric,
+                mc.grade_company,
+                mc.is_raw,
+                mc.is_signed,
+                mc.match_score,
+                mc.url,
+                mc.source,
+                mc.platform,
+                mc.listing_type,
+                ROW_NUMBER() OVER (
+                  PARTITION BY
+                    LOWER(TRIM(COALESCE(mc.title, ''))),
+                    ROUND(COALESCE(mc.price, 0), 2),
+                    COALESCE(mc.grade_numeric, -1),
+                    LOWER(TRIM(COALESCE(mc.grade_company, ''))),
+                    COALESCE(mc.is_raw, 0),
+                    COALESCE(mc.sold_date, '')
+                  ORDER BY COALESCE(mc.match_score,0) DESC, mc.id DESC
+                ) AS rn
+              FROM market_comps mc
+              WHERE mc.comic_id = ?
+                AND mc.listing_type = 'sold'
+            )
+            SELECT rank, comp_id, title, issue, price, shipping, sold_date, grade_numeric,
+                   grade_company, is_raw, is_signed, match_score, url, source, platform, listing_type
+            FROM ranked
+            WHERE rn = 1
+            ORDER BY COALESCE(sold_date,'') DESC, COALESCE(match_score,0) DESC, comp_id DESC
+            LIMIT 120
+            """,
+            (comic_id,),
+        ).fetchall()
+
     active_rows = conn.execute(
         """
         WITH ranked AS (
