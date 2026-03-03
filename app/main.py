@@ -1139,7 +1139,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         <form method='post' action='/manual-comps/import-text' style='margin-top:8px;'>
           <input type='hidden' name='comic_id' value='{c.get('id')}'>
           <input type='hidden' name='return_to' value='/comics/{c.get('id')}/evidence'>
-          <div style='display:grid; grid-template-columns: repeat(3, minmax(120px,1fr)); gap:8px;'>
+          <div style='display:grid; grid-template-columns: repeat(4, minmax(120px,1fr)); gap:8px;'>
             <label>Source<br>
               <select name='source'>
                 <option value='shortboxed' selected>shortboxed</option>
@@ -1150,6 +1150,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             </label>
             <label>Type<br><select name='listing_type'><option value='sold'>sold</option><option value='active'>active</option><option value='offer'>offer</option></select></label>
             <label>Default company<br><input name='grade_company' value='CGC'></label>
+            <label>Default sold date (optional)<br><input name='default_sold_date' placeholder='YYYY-MM-DD'></label>
           </div>
           <label style='display:block; margin-top:8px;'>Paste sales lines (one per line or whole block)</label>
           <textarea name='text_block' rows='8' style='width:100%;' placeholder='Example: 7.5 Very Fine- [VF-] $77 $71 11/27/25'></textarea>
@@ -2096,6 +2097,7 @@ def manual_comps_import_text(
     source: str = Form('manual'),
     listing_type: str = Form('sold'),
     grade_company: str = Form('CGC'),
+    default_sold_date: str = Form(''),
     text_block: str = Form(''),
     recalc: str | None = Form(None),
     return_to: str = Form(''),
@@ -2130,13 +2132,20 @@ def manual_comps_import_text(
     except Exception:
         default_grade = None
 
+    fallback_date = (default_sold_date or '').strip() or None
+
     inserted = 0
     skipped_dups = 0
     updated_existing = 0
+    skipped_missing_date = 0
     for r in rows:
         row_grade = (default_grade if src == 'shortboxed' and default_grade is not None else r.get('grade_numeric'))
-        row_date = r.get('sold_date')
+        row_date = r.get('sold_date') or fallback_date
         row_price = float(r['price'])
+
+        if src == 'shortboxed' and lt == 'sold' and not row_date:
+            skipped_missing_date += 1
+            continue
 
         existing_id = find_comp_for_upsert(conn, comic_id, lt, row_price, row_date)
         if existing_id is not None:
@@ -2198,7 +2207,7 @@ def manual_comps_import_text(
 
     target = return_to.strip() or '/manual-comps'
     joiner = '&' if '?' in target else '?'
-    return RedirectResponse(url=f"{target}{joiner}msg=Removed+{deleted}+existing+{src}+rows,+imported+{inserted},+updated+{updated_existing},+skipped+{skipped_dups}", status_code=303)
+    return RedirectResponse(url=f"{target}{joiner}msg=Removed+{deleted}+existing+{src}+rows,+imported+{inserted},+updated+{updated_existing},+skipped+{skipped_dups},+missing_date+{skipped_missing_date}", status_code=303)
 
 
 @app.get('/comics/{comic_id}/edit', response_class=HTMLResponse)
