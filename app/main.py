@@ -210,8 +210,25 @@ def comp_exists(conn, comic_id: int, source: str, listing_type: str, price: floa
 def find_comp_for_upsert(conn, comic_id: int, listing_type: str, price: float, sold_date: str | None):
     """Find an existing comp row representing the same sale/listing regardless of source/grade.
 
-    This enables re-import to update source and grade instead of creating duplicates.
+    Matches exact date first; if incoming date is missing, matches same comic/type/price with any date.
     """
+    if sold_date:
+        row = conn.execute(
+            """
+            SELECT id
+            FROM market_comps
+            WHERE comic_id=?
+              AND listing_type=?
+              AND abs(COALESCE(price,0) - ?) < 0.005
+              AND COALESCE(sold_date,'') = COALESCE(?, '')
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (comic_id, listing_type, float(price), sold_date),
+        ).fetchone()
+        if row:
+            return row[0]
+
     row = conn.execute(
         """
         SELECT id
@@ -219,11 +236,10 @@ def find_comp_for_upsert(conn, comic_id: int, listing_type: str, price: float, s
         WHERE comic_id=?
           AND listing_type=?
           AND abs(COALESCE(price,0) - ?) < 0.005
-          AND COALESCE(sold_date,'') = COALESCE(?, '')
-        ORDER BY id DESC
+        ORDER BY (sold_date IS NOT NULL AND TRIM(sold_date) <> '') DESC, id DESC
         LIMIT 1
         """,
-        (comic_id, listing_type, float(price), sold_date),
+        (comic_id, listing_type, float(price)),
     ).fetchone()
     return row[0] if row else None
 
