@@ -1147,7 +1147,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
 
       <details style='margin:8px 0 12px; border:1px solid #ddd; border-radius:8px; background:#fff; padding:8px 10px;'>
         <summary style='cursor:pointer; font-weight:600;'>Add manual comp for this comic</summary>
-        <form method='post' action='/manual-comps/add' style='margin-top:8px;'>
+        <form method='post' action='/manual-comps/stage-one' style='margin-top:8px;'>
           <input type='hidden' name='comic_id' value='{c.get('id')}'>
           <input type='hidden' name='return_to' value='/comics/{c.get('id')}/evidence'>
           <div style='display:grid; grid-template-columns: repeat(4, minmax(120px,1fr)); gap:8px;'>
@@ -1169,7 +1169,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
           </div>
           <label style='display:block; margin-top:8px;'>Notes / payload (paste row/table text to auto-parse price)<br><input name='notes' placeholder='e.g. Last Sale $71 11/27/25'></label>
           <label style='display:inline-block; margin-top:8px;'><input name='recalc' type='checkbox' value='1' checked> recalculate now</label>
-          <button type='submit' style='margin-left:8px;'>Add comp</button>
+          <button type='submit' style='margin-left:8px;'>Stage single comp</button>
         </form>
       </details>
 
@@ -2033,6 +2033,91 @@ def manual_comps_page(msg: str = ""):
       </div>
     </body></html>
     """
+
+
+@app.post('/manual-comps/stage-one')
+def manual_comps_stage_one(
+    comic_id: int = Form(...),
+    source: str = Form('manual'),
+    listing_type: str = Form('sold'),
+    price: str = Form(''),
+    grade_numeric: str = Form(''),
+    grade_company: str = Form(''),
+    sold_date: str = Form(''),
+    url: str = Form(''),
+    comp_title: str = Form(''),
+    is_raw: int = Form(0),
+    is_signed: int = Form(0),
+    match_score: float = Form(0.97),
+    notes: str = Form('manual ui'),
+    return_to: str = Form(''),
+):
+    conn = get_conn()
+    ensure_manual_stage_table(conn)
+    c = conn.execute("SELECT title, issue, grade_numeric FROM comics WHERE id=?", (comic_id,)).fetchone()
+    if not c:
+        conn.close()
+        target = return_to.strip() or '/manual-comps'
+        joiner = '&' if '?' in target else '?'
+        return RedirectResponse(url=f"{target}{joiner}msg=Comic+not+found", status_code=303)
+
+    gnum = None
+    try:
+        gnum = float(grade_numeric) if str(grade_numeric).strip() else None
+    except Exception:
+        gnum = None
+
+    src = (source or 'manual').strip().lower()
+    if src == 'shortboxed' and gnum is None:
+        try:
+            gnum = float(c['grade_numeric']) if c['grade_numeric'] is not None else None
+        except Exception:
+            gnum = None
+
+    lt = listing_type if listing_type in ('sold', 'active', 'offer') else 'sold'
+
+    px = None
+    try:
+        px = float(str(price).strip()) if str(price).strip() else None
+    except Exception:
+        px = None
+    if px is None:
+        px = parse_price_from_text(notes)
+    if px is None:
+        conn.close()
+        target = return_to.strip() or '/manual-comps'
+        joiner = '&' if '?' in target else '?'
+        return RedirectResponse(url=f"{target}{joiner}msg=Price+missing+and+could+not+parse+from+notes", status_code=303)
+
+    sold_dt = (sold_date or '').strip() or None
+    if not sold_dt:
+        sold_dt = parse_date_from_text(notes)
+    if lt == 'sold' and not sold_dt and src != 'shortboxed':
+        sold_dt = datetime.now().date().isoformat()
+
+    exec_retry(
+        conn,
+        """
+        INSERT INTO manual_comp_stage (comic_id, source, listing_type, grade_company, grade_numeric, price, sold_date, raw_line)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            comic_id,
+            src,
+            lt,
+            (grade_company or '').strip() or None,
+            gnum,
+            float(px),
+            sold_dt,
+            ((comp_title or c['title']).strip() + ' | ' + (notes or '').strip() + (f" | {url.strip()}" if (url or '').strip() else '')),
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    target = return_to.strip() or '/manual-comps'
+    joiner = '&' if '?' in target else '?'
+    return RedirectResponse(url=f"{target}{joiner}msg=Staged+1+row", status_code=303)
 
 
 @app.post('/manual-comps/add')
