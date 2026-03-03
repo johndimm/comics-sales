@@ -150,6 +150,22 @@ def parse_price_from_text(s: str | None):
     return None
 
 
+def parse_date_from_text(s: str | None):
+    txt = (s or "").strip()
+    if not txt:
+        return None
+    m = re.search(r"(\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{2,4})", txt)
+    if not m:
+        return None
+    ds = m.group(1)
+    if re.match(r"\d{4}-\d{2}-\d{2}", ds):
+        return ds
+    mm, dd, yy = ds.split('/')
+    if len(yy) == 2:
+        yy = '20' + yy
+    return f"{yy}-{mm}-{dd}"
+
+
 def parse_bulk_sales_text(block: str):
     rows = []
     for ln in (block or "").splitlines():
@@ -1980,7 +1996,9 @@ def manual_comps_add(
         return RedirectResponse(url=f"{target}{joiner}msg=Price+missing+and+could+not+parse+from+notes", status_code=303)
 
     sold_dt = (sold_date or '').strip() or None
-    if lt == 'sold' and not sold_dt:
+    if not sold_dt:
+        sold_dt = parse_date_from_text(notes)
+    if lt == 'sold' and not sold_dt and src != 'shortboxed':
         sold_dt = datetime.now().date().isoformat()
     existing_id = find_comp_for_upsert(conn, comic_id, lt, float(px), sold_dt)
     if existing_id is not None:
@@ -2097,7 +2115,7 @@ def manual_comps_import_text(
     updated_existing = 0
     for r in rows:
         row_grade = (default_grade if src == 'shortboxed' and default_grade is not None else r.get('grade_numeric'))
-        row_date = r.get('sold_date') or (datetime.now().date().isoformat() if lt == 'sold' else None)
+        row_date = r.get('sold_date')
         row_price = float(r['price'])
 
         existing_id = find_comp_for_upsert(conn, comic_id, lt, row_price, row_date)
