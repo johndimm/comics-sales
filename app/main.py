@@ -10,6 +10,7 @@ import csv
 import math
 import subprocess
 import time
+import sys
 from app.db import get_conn
 from dotenv import load_dotenv
 import os
@@ -2781,6 +2782,40 @@ def manual_comps_merge_staged(comic_id: int = Form(...), return_to: str = Form('
     conn = get_conn()
     ensure_manual_stage_table(conn)
 
+    def _median(vals):
+        nums = sorted(float(v) for v in vals if v is not None)
+        if not nums:
+            return None
+        n = len(nums)
+        m = n // 2
+        return nums[m] if n % 2 == 1 else (nums[m - 1] + nums[m]) / 2.0
+
+    def _snapshot() -> dict:
+        sold_prices = [r[0] for r in conn.execute(
+            "SELECT price FROM market_comps WHERE comic_id=? AND listing_type='sold' AND price IS NOT NULL",
+            (comic_id,),
+        ).fetchall()]
+        row = conn.execute(
+            """
+            SELECT c.id, c.title, c.issue, c.year, c.grade_numeric, c.qualified_flag, c.cgc_cert,
+                   ps.market_price, ps.universal_market_price, ps.qualified_market_price,
+                   ps.active_anchor_price, ps.confidence, ps.basis_count, ps.active_count
+            FROM comics c
+            LEFT JOIN price_suggestions ps ON ps.comic_id = c.id
+            WHERE c.id = ?
+            """,
+            (comic_id,),
+        ).fetchone()
+        decision = decision_for_row(dict(row), DEFAULTS) if row else {}
+        return {
+            "sold_count": len(sold_prices),
+            "sold_median": _median(sold_prices),
+            "market_price": (row['market_price'] if row else None),
+            "target_price": decision.get('target_price') if decision else None,
+        }
+
+    before = _snapshot()
+
     staged = conn.execute("SELECT source, platform, listing_type, grade_company, grade_numeric, price, sold_date, raw_line FROM manual_comp_stage WHERE comic_id=? ORDER BY id", (comic_id,)).fetchall()
     if not staged:
         conn.close()
@@ -2823,17 +2858,30 @@ def manual_comps_merge_staged(comic_id: int = Form(...), return_to: str = Form('
 
     exec_retry(conn, "DELETE FROM manual_comp_stage WHERE comic_id=?", (comic_id,))
     conn.commit()
-    conn.close()
 
     try:
         root = Path(__file__).resolve().parents[1]
-        subprocess.run(["python3", str(root / "scripts" / "price_suggestions.py")], cwd=str(root), check=False)
+        subprocess.run([sys.executable, str(root / "scripts" / "price_suggestions.py")], cwd=str(root), check=False)
     except Exception:
         pass
 
+    after = _snapshot()
+    conn.close()
+
+    def _money(v):
+        return "n/a" if v is None else f"${float(v):.2f}"
+
+    msg_txt = (
+        f"Merged {inserted} staged rows (removed {removed} old rows). "
+        f"Comps {before['sold_count']}→{after['sold_count']}; "
+        f"median sold {_money(before['sold_median'])}→{_money(after['sold_median'])}; "
+        f"FMV {_money(before['market_price'])}→{_money(after['market_price'])}; "
+        f"ask {_money(before['target_price'])}→{_money(after['target_price'])}."
+    )
+
     target = return_to.strip() or '/manual-comps'
     joiner = '&' if '?' in target else '?'
-    return RedirectResponse(url=f"{target}{joiner}msg=Merged+{inserted}+staged+rows+(removed+{removed}+old+rows)", status_code=303)
+    return RedirectResponse(url=f"{target}{joiner}msg={quote(msg_txt)}", status_code=303)
 
 
 @app.get('/comics/{comic_id}/edit', response_class=HTMLResponse)
