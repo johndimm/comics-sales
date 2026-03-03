@@ -731,6 +731,7 @@ def comic_evidence(comic_id: int):
           mc.is_signed,
           mc.match_score,
           mc.url,
+          mc.source,
           mc.listing_type
         FROM price_suggestion_evidence pse
         JOIN market_comps mc ON mc.id = pse.comp_id
@@ -756,6 +757,7 @@ def comic_evidence(comic_id: int):
             mc.is_signed,
             mc.match_score,
             mc.url,
+            mc.source,
             mc.listing_type,
             ROW_NUMBER() OVER (
               PARTITION BY
@@ -771,7 +773,7 @@ def comic_evidence(comic_id: int):
             AND mc.listing_type = 'active'
         )
         SELECT comp_id, title, issue, price, shipping, sold_date, grade_numeric,
-               grade_company, is_raw, is_signed, match_score, url, listing_type
+               grade_company, is_raw, is_signed, match_score, url, source, listing_type
         FROM ranked
         WHERE rn = 1
         ORDER BY COALESCE(match_score,0) DESC, comp_id DESC
