@@ -207,6 +207,36 @@ def parse_grade_signals(text: str) -> Dict[str, Any]:
     }
 
 
+def likely_modern_high_grade_noise(target_year: Optional[int], comp: Dict[str, Any], price: float) -> bool:
+    """Reject likely modern contamination for vintage books.
+
+    Heuristic: for pre-1985 targets, extremely high-grade comps with very low prices
+    are usually modern books/variants with title collisions.
+    """
+    if not target_year or int(target_year) >= 1985:
+        return False
+
+    g = comp.get("grade_numeric")
+    if g is None:
+        return False
+
+    try:
+        g = float(g)
+    except Exception:
+        return False
+
+    # 9.6+ vintage keys almost never clear this low; treat as contamination.
+    if g >= 9.6 and float(price) <= 300:
+        return True
+
+    # 9.0+ with signature/modern noise words is also suspicious when cheap.
+    title = (comp.get("_title") or "").lower()
+    if g >= 9.0 and float(price) <= 250 and re.search(r"\b(signed|ss|virgin|variant|presale|megacon|bermejo|joe\s*kelly|big\s*time)\b", title):
+        return True
+
+    return False
+
+
 def similarity_score(target_grade: Optional[float], target_is_slabbed: int, comp: Dict[str, Any]) -> float:
     score = 0.0
 
@@ -464,6 +494,7 @@ def upsert_api_comps(limit: int = 50, max_targets: Optional[int] = None, min_sco
             seen_keys.add(dedupe_key)
 
             parsed = parse_grade_signals(comp_title)
+            parsed["_title"] = comp_title
             score = similarity_score(t["grade_numeric"], int(t["is_slabbed"] or 0), parsed)
             if score < min_score:
                 return
@@ -475,6 +506,9 @@ def upsert_api_comps(limit: int = 50, max_targets: Optional[int] = None, min_sco
             try:
                 price = float(price_val)
             except Exception:
+                return
+
+            if likely_modern_high_grade_noise(t["year"], parsed, price):
                 return
 
             shipping = 0.0

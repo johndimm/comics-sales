@@ -19,6 +19,7 @@ from scripts.fetch_ebay_comps import (
     get_own_seller_markers,
     is_own_listing,
     is_likely_sold_item,
+    likely_modern_high_grade_noise,
 )
 
 
@@ -56,6 +57,7 @@ def run(start: int, count: int, limit: int, min_score: float, include_active: bo
                         continue
                     seen.add(dedupe_key)
                     parsed = parse_grade_signals(comp_title)
+                    parsed['_title'] = comp_title
                     score = similarity_score(t['grade_numeric'], int(t['is_slabbed'] or 0), parsed)
                     if score < min_score:
                         continue
@@ -65,6 +67,8 @@ def run(start: int, count: int, limit: int, min_score: float, include_active: bo
                     try:
                         price = float(price_val)
                     except Exception:
+                        continue
+                    if likely_modern_high_grade_noise(t['year'], parsed, price):
                         continue
                     sold_date = item.get('itemEndDate') if listing_type == 'sold' else None
                     if sold_date:
