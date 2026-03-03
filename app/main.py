@@ -150,6 +150,42 @@ def parse_price_from_text(s: str | None):
     return None
 
 
+def parse_bulk_sales_text(block: str):
+    rows = []
+    for ln in (block or "").splitlines():
+        line = ln.strip()
+        if not line:
+            continue
+
+        price_vals = re.findall(r"\$\s*([\d,]+(?:\.\d{1,2})?)", line)
+        if not price_vals:
+            continue
+        try:
+            price = float(price_vals[-1].replace(",", ""))
+        except Exception:
+            continue
+
+        dm = re.search(r"(\d{2}/\d{2}/\d{2,4}|\d{4}-\d{2}-\d{2})", line)
+        sold_date = None
+        if dm:
+            ds = dm.group(1)
+            if re.match(r"\d{4}-\d{2}-\d{2}", ds):
+                sold_date = ds
+            else:
+                parts = ds.split("/")
+                if len(parts) == 3:
+                    mm, dd, yy = parts
+                    if len(yy) == 2:
+                        yy = "20" + yy
+                    sold_date = f"{yy}-{mm}-{dd}"
+
+        gm = re.search(r"\b(10\.0|9\.[0-9]|8\.[0-9]|7\.[0-9]|6\.[0-9]|5\.[0-9]|4\.[0-9]|3\.[0-9]|2\.[0-9]|1\.[0-9]|0\.[0-9])\b", line)
+        grade = float(gm.group(1)) if gm else None
+
+        rows.append({"price": price, "sold_date": sold_date, "grade_numeric": grade, "raw_line": line})
+    return rows
+
+
 def _normalize_photo_url(url: str):
     u = (url or "").strip()
     if not u:
@@ -1000,6 +1036,23 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         </form>
       </details>
 
+      <details style='margin:8px 0 12px; border:1px solid #ddd; border-radius:8px; background:#fff; padding:8px 10px;'>
+        <summary style='cursor:pointer; font-weight:600;'>Import pasted sales block (Shortboxed/CovrPrice)</summary>
+        <form method='post' action='/manual-comps/import-text' style='margin-top:8px;'>
+          <input type='hidden' name='comic_id' value='{c.get('id')}'>
+          <input type='hidden' name='return_to' value='/comics/{c.get('id')}/evidence'>
+          <div style='display:grid; grid-template-columns: repeat(3, minmax(120px,1fr)); gap:8px;'>
+            <label>Source<br><input name='source' value='shortboxed'></label>
+            <label>Type<br><select name='listing_type'><option value='sold'>sold</option><option value='active'>active</option><option value='offer'>offer</option></select></label>
+            <label>Default company<br><input name='grade_company' value='CGC'></label>
+          </div>
+          <label style='display:block; margin-top:8px;'>Paste sales lines (one per line or whole block)</label>
+          <textarea name='text_block' rows='8' style='width:100%;' placeholder='Example: 7.5 Very Fine- [VF-] $77 $71 11/27/25'></textarea>
+          <label style='display:inline-block; margin-top:8px;'><input name='recalc' type='checkbox' value='1' checked> recalculate now</label>
+          <button type='submit' style='margin-left:8px;'>Import block</button>
+        </form>
+      </details>
+
       <div class='muted' style='margin-bottom:6px;'>All photos found for this comic:</div>
       <div class='photos'>{''.join([f'<a href=\"{escape(u)}\" target=\"_blank\"><img src=\"{escape(u)}\" loading=\"lazy\"></a>' for u in photos]) if photos else '<span class=\"muted\">No local photos matched yet.</span>'}</div>
       <div class='charts'>{sold_chart}{active_chart}</div>
@@ -1801,6 +1854,73 @@ def manual_comps_add(
     target = return_to.strip() or '/manual-comps'
     joiner = '&' if '?' in target else '?'
     return RedirectResponse(url=f"{target}{joiner}msg=Comp+added+and+pricing+updated", status_code=303)
+
+
+@app.post('/manual-comps/import-text')
+def manual_comps_import_text(
+    comic_id: int = Form(...),
+    source: str = Form('manual'),
+    listing_type: str = Form('sold'),
+    grade_company: str = Form('CGC'),
+    text_block: str = Form(''),
+    recalc: str | None = Form(None),
+    return_to: str = Form(''),
+):
+    conn = get_conn()
+    c = conn.execute("SELECT title, issue FROM comics WHERE id=?", (comic_id,)).fetchone()
+    if not c:
+        conn.close()
+        target = return_to.strip() or '/manual-comps'
+        joiner = '&' if '?' in target else '?'
+        return RedirectResponse(url=f"{target}{joiner}msg=Comic+not+found", status_code=303)
+
+    rows = parse_bulk_sales_text(text_block)
+    if not rows:
+        conn.close()
+        target = return_to.strip() or '/manual-comps'
+        joiner = '&' if '?' in target else '?'
+        return RedirectResponse(url=f"{target}{joiner}msg=No+parseable+sales+rows+found", status_code=303)
+
+    lt = listing_type if listing_type in ('sold', 'active', 'offer') else 'sold'
+    inserted = 0
+    for r in rows:
+        before = conn.total_changes
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO market_comps
+            (comic_id, source, listing_type, title, issue, grade_numeric, grade_company,
+             is_raw, is_signed, price, shipping, sold_date, url, match_score, raw_payload)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, 0, ?, NULL, 0.96, ?)
+            """,
+            (
+                comic_id,
+                (source or 'manual').strip().lower(),
+                lt,
+                c['title'],
+                c['issue'],
+                r.get('grade_numeric'),
+                (grade_company or '').strip() or None,
+                float(r['price']),
+                r.get('sold_date'),
+                r.get('raw_line') or 'bulk import',
+            ),
+        )
+        if conn.total_changes > before:
+            inserted += 1
+
+    conn.commit()
+    conn.close()
+
+    if recalc:
+        try:
+            root = Path(__file__).resolve().parents[1]
+            subprocess.run(["python3", str(root / "scripts" / "price_suggestions.py")], cwd=str(root), check=False)
+        except Exception:
+            pass
+
+    target = return_to.strip() or '/manual-comps'
+    joiner = '&' if '?' in target else '?'
+    return RedirectResponse(url=f"{target}{joiner}msg=Imported+{inserted}+sales+rows", status_code=303)
 
 
 @app.get('/comics/{comic_id}/edit', response_class=HTMLResponse)
