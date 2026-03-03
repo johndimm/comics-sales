@@ -1177,6 +1177,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
           <select id='ev-grade-window'>
             <option value='all'>all grades</option>
             <option value='pm1' selected>my grade ±1.0</option>
+            <option value='pm05'>my grade ±0.5</option>
             <option value='exact'>my exact grade</option>
           </select>
         </label>
@@ -1236,6 +1237,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             if (g === null || g === '' || Number.isNaN(Number(g))) return false;
             const gv = Number(g);
             if (gw === 'exact') return Math.abs(gv - myGrade) < 0.05;
+            if (gw === 'pm05') return Math.abs(gv - myGrade) <= 0.5;
             return Math.abs(gv - myGrade) <= 1.0;
           }};
           ['sold-table','active-table'].forEach(id => {{
