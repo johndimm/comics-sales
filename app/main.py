@@ -1252,6 +1252,95 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         </div>
         """
 
+    def _parse_iso_date(s):
+        try:
+            return datetime.fromisoformat(str(s)).date()
+        except Exception:
+            return None
+
+    def _median(nums):
+        vals = sorted(float(v) for v in nums if v is not None)
+        if not vals:
+            return None
+        n = len(vals)
+        m = n // 2
+        return vals[m] if n % 2 == 1 else (vals[m - 1] + vals[m]) / 2.0
+
+    def render_recent_close_grade_chart(points, this_grade, title, table_name):
+        if this_grade is None:
+            return f"<div class='muted'>{title}: no target grade.</div>"
+
+        today = datetime.now().date()
+        close = []
+        for p in points:
+            g = p.get("grade_numeric")
+            px = p.get("price")
+            ds = p.get("sold_date")
+            if g is None or px is None or not ds:
+                continue
+            try:
+                gf = float(g)
+                pf = float(px)
+            except Exception:
+                continue
+            if abs(gf - float(this_grade)) > 0.5:
+                continue
+            d = _parse_iso_date(ds)
+            if not d:
+                continue
+            # recent window: 24 months
+            if (today - d).days > 730:
+                continue
+            close.append({"date": d, "price": pf, "comp_id": p.get("comp_id"), "title": p.get("title") or ""})
+
+        if len(close) < 3:
+            return f"<div class='muted'>{title}: need at least 3 recent sold comps within ±0.5 grade.</div>"
+
+        close.sort(key=lambda x: x["date"])
+        w, h, pad = 520, 220, 28
+        d0, d1 = close[0]["date"], close[-1]["date"]
+        y0, y1 = min(x["price"] for x in close), max(x["price"] for x in close)
+        if d0 == d1:
+            d1 = d0
+        if y0 == y1:
+            y0 = max(0, y0 - 1)
+            y1 = y1 + 1
+
+        span_days = max(1, (d1 - d0).days)
+
+        def sx(d):
+            return pad + ((d - d0).days * ((w - 2 * pad) / span_days))
+
+        def sy(y):
+            return h - pad - (y - y0) * ((h - 2 * pad) / max(1e-9, (y1 - y0)))
+
+        circles = ""
+        for p in close:
+            cx = sx(p["date"])
+            cy = sy(p["price"])
+            tt = escape(f"{p['date'].isoformat()} • ${p['price']:.2f} • {p['title'][:120]}")
+            circles += (
+                f"<circle class='chart-dot' data-table='{table_name}' data-comp-id='{p['comp_id']}' data-tip='{tt}' "
+                f"cx='{cx:.1f}' cy='{cy:.1f}' r='5.5' fill='#7c3aed' opacity='0.9' style='cursor:pointer;'><title>{tt}</title></circle>"
+            )
+
+        pts = " ".join([f"{sx(p['date']):.1f},{sy(p['price']):.1f}" for p in close])
+        return f"""
+        <div class='chart-card'>
+          <div style='font-weight:600; margin-bottom:4px;'>{title}</div>
+          <svg viewBox='0 0 {w} {h}' width='100%' height='220'>
+            <rect x='0' y='0' width='{w}' height='{h}' fill='#fff'/>
+            <line x1='{pad}' y1='{h-pad}' x2='{w-pad}' y2='{h-pad}' stroke='#bbb'/>
+            <line x1='{pad}' y1='{pad}' x2='{pad}' y2='{h-pad}' stroke='#bbb'/>
+            <polyline fill='none' stroke='#7c3aed' stroke-width='2' points='{pts}' opacity='0.8'/>
+            {circles}
+            <text x='{w/2:.0f}' y='{h-4}' font-size='11' text-anchor='middle' fill='#555'>Sold date</text>
+            <text x='10' y='{h/2:.0f}' font-size='11' fill='#555' transform='rotate(-90 10,{h/2:.0f})' text-anchor='middle'>Price</text>
+          </svg>
+          <div class='muted'>Purple series = recent sold comps within ±0.5 grade of your copy. More points increase confidence in close-grade FMV.</div>
+        </div>
+        """
+
     sold_rows_html = ""
     for e in sold_evidence:
         total = (e.get("price") or 0) + (e.get("shipping") or 0)
@@ -1312,6 +1401,32 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
 
     sold_chart = render_chart(sold_evidence, c.get("grade_numeric"), c.get("market_price"), "#1d4ed8", "Sold comps curve", "sold")
     active_chart = render_chart(active_evidence, c.get("grade_numeric"), c.get("active_anchor_price"), "#b45309", "Active/offer curve", "active")
+    close_grade_chart = render_recent_close_grade_chart(sold_evidence, c.get("grade_numeric"), "Recent close-grade sold timeline (±0.5)", "sold")
+
+    today = datetime.now().date()
+    close_prices = []
+    for e in sold_evidence:
+        try:
+            g = float(e.get("grade_numeric")) if e.get("grade_numeric") is not None else None
+            px = float(e.get("price")) if e.get("price") is not None else None
+        except Exception:
+            continue
+        if g is None or px is None or c.get("grade_numeric") is None:
+            continue
+        if abs(g - float(c.get("grade_numeric"))) > 0.5:
+            continue
+        d = _parse_iso_date(e.get("sold_date"))
+        if not d or (today - d).days > 730:
+            continue
+        close_prices.append(px)
+
+    close_grade_count = len(close_prices)
+    close_grade_fmv = _median(close_prices)
+    base_market = c.get("market_price")
+    w_close = min(1.0, close_grade_count / 10.0) if close_grade_count > 0 else 0.0
+    weighted_market = None
+    if close_grade_fmv is not None and base_market is not None:
+        weighted_market = (1.0 - w_close) * float(base_market) + w_close * float(close_grade_fmv)
 
     conn2 = get_conn()
     ensure_manual_stage_table(conn2)
@@ -1389,6 +1504,14 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
       </div>
       <div class='card-note' style='margin:8px 0 10px; padding:10px; border:1px solid #ddd; border-radius:8px; background:#fff;'><b>Why this issue matters:</b> {escape(importance)}</div>
       {f"<div style='margin:8px 0;color:#065f46'><b>{escape(msg)}</b></div>" if msg else ""}
+      <div class='card-note' style='margin:8px 0 10px; padding:10px; border:1px solid #ddd; border-radius:8px; background:#fff;'>
+        <b>Close-grade FMV blend:</b>
+        recent sold within ±0.5 grade = <b>{close_grade_count}</b> (24 months),
+        close-grade median = <b>{fmt_money(close_grade_fmv)}</b>,
+        blend weight = <b>{round(w_close*100)}%</b>
+        {f"→ weighted FMV <b>{fmt_money(weighted_market)}</b>" if weighted_market is not None else ""}.
+        <div class='muted'>Rule: at 10+ close-grade recent comps, this class effectively determines FMV.</div>
+      </div>
 
       <details style='margin:8px 0 12px; border:1px solid #ddd; border-radius:8px; background:#fff; padding:8px 10px;'>
         <summary style='cursor:pointer; font-weight:600;'>Add manual comp for this comic</summary>
@@ -1525,7 +1648,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
 
       <div class='muted' style='margin-bottom:6px;'>All photos found for this comic:</div>
       <div class='photos'>{''.join([f'<a href=\"{escape(u)}\" target=\"_blank\"><img src=\"{escape(u)}\" loading=\"lazy\"></a>' for u in photos]) if photos else '<span class=\"muted\">No local photos matched yet.</span>'}</div>
-      <div class='charts'>{sold_chart}{active_chart}</div>
+      <div class='charts'>{sold_chart}{active_chart}{close_grade_chart}</div>
       <div id='dot-tip' class='dot-tip' aria-hidden='true'></div>
       <h3>eBay Sold Evidence</h3>
       <div style='margin:8px 0; display:flex; gap:8px; align-items:center; flex-wrap:wrap;'>
