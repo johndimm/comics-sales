@@ -75,7 +75,9 @@ def run(start: int, count: int, limit: int, min_score: float, include_active: bo
                         try:
                             sold_date = datetime.fromisoformat(sold_date.replace('Z', '+00:00')).date().isoformat()
                         except Exception:
-                            pass
+                            sold_date = None
+                    if listing_type == 'sold' and not sold_date:
+                        sold_date = datetime.now().date().isoformat()
                     cur.execute(
                         """
                         INSERT OR IGNORE INTO market_comps

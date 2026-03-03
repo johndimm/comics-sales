@@ -526,7 +526,9 @@ def upsert_api_comps(limit: int = 50, max_targets: Optional[int] = None, min_sco
                 try:
                     sold_date = datetime.fromisoformat(sold_date.replace("Z", "+00:00")).date().isoformat()
                 except Exception:
-                    pass
+                    sold_date = None
+            if listing_type == "sold" and not sold_date:
+                sold_date = datetime.now().date().isoformat()
 
             url = item.get("itemWebUrl")
             raw = dict(item)
