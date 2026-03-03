@@ -2080,6 +2080,12 @@ def manual_comps_import_text(
 
     lt = listing_type if listing_type in ('sold', 'active', 'offer') else 'sold'
     src = (source or 'manual').strip().lower()
+
+    # Replace-source mode: clear existing rows from this source for this comic/type before re-import.
+    deleted = conn.execute(
+        "DELETE FROM market_comps WHERE comic_id=? AND lower(source)=lower(?) AND listing_type=?",
+        (comic_id, src, lt),
+    ).rowcount
     default_grade = None
     try:
         default_grade = float(c['grade_numeric']) if c['grade_numeric'] is not None else None
@@ -2152,7 +2158,7 @@ def manual_comps_import_text(
 
     target = return_to.strip() or '/manual-comps'
     joiner = '&' if '?' in target else '?'
-    return RedirectResponse(url=f"{target}{joiner}msg=Imported+{inserted}+rows,+updated+{updated_existing},+skipped+{skipped_dups}", status_code=303)
+    return RedirectResponse(url=f"{target}{joiner}msg=Removed+{deleted}+existing+{src}+rows,+imported+{inserted},+updated+{updated_existing},+skipped+{skipped_dups}", status_code=303)
 
 
 @app.get('/comics/{comic_id}/edit', response_class=HTMLResponse)
