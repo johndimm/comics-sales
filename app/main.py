@@ -1036,7 +1036,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         grade_company = escape(e.get("grade_company") or "")
         score = "" if e.get("match_score") is None else f"{float(e.get('match_score')):.2f}"
         sold_rows_html += f"""
-        <tr id='sold-row-{e.get('comp_id')}' data-comp-id='{e.get('comp_id')}' data-source='{escape((e.get('source') or '').lower())}' data-grade='{e.get('grade_numeric') if e.get('grade_numeric') is not None else ''}'>
+        <tr id='sold-row-{e.get('comp_id')}' data-comp-id='{e.get('comp_id')}' data-source='{escape((e.get('source') or '').lower())}' data-grade='{e.get('grade_numeric') if e.get('grade_numeric') is not None else ''}' data-price='{e.get('price') if e.get('price') is not None else ''}' data-date='{escape(e.get('sold_date') or '')}'>
           <td>{e.get('rank') or ''}</td>
           <td>{escape(e.get('source') or '')}</td>
           <td>{title}</td>
@@ -1233,6 +1233,9 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
           </select>
         </label>
         <button type='button' onclick='applyEvidenceFilters()'>Apply</button>
+        <button type='button' onclick="showMissing('ebay_missing_shortboxed')">eBay missing from Shortboxed</button>
+        <button type='button' onclick="showMissing('shortboxed_missing_ebay')">Shortboxed missing from eBay</button>
+        <button type='button' onclick="showMissing('off')">Clear missing filter</button>
       </div>
       <div class='table-wrap'>
       <table id='sold-table'>
@@ -1279,6 +1282,11 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
           }});
           rows.forEach(r => tb.appendChild(r));
         }}
+        let evMissingMode = 'off';
+        function showMissing(mode) {{
+          evMissingMode = mode || 'off';
+          applyEvidenceFilters();
+        }}
         function applyEvidenceFilters() {{
           const src = (document.getElementById('ev-source')?.value || 'all').toLowerCase();
           const gw = document.getElementById('ev-grade-window')?.value || 'all';
@@ -1291,6 +1299,13 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             if (gw === 'pm05') return Math.abs(gv - myGrade) <= 0.5;
             return Math.abs(gv - myGrade) <= 1.0;
           }};
+
+          // Build sold-source key sets (price + date) for missing analysis.
+          const soldRows = Array.from(document.querySelectorAll('#sold-table tbody tr'));
+          const keyFor = (tr) => (Number(tr.getAttribute('data-price') || 0).toFixed(2) + '|' + ((tr.getAttribute('data-date') || '').trim()));
+          const ebayKeys = new Set(soldRows.filter(r => (r.getAttribute('data-source')||'').toLowerCase()==='ebay').map(keyFor));
+          const sbKeys = new Set(soldRows.filter(r => (r.getAttribute('data-source')||'').toLowerCase()==='shortboxed').map(keyFor));
+
           ['sold-table','active-table'].forEach(id => {{
             const table = document.getElementById(id);
             if (!table) return;
@@ -1299,7 +1314,18 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
               const g = tr.getAttribute('data-grade');
               const okSrc = (src === 'all') || s === src;
               const okGrade = inRange(g);
-              tr.style.display = (okSrc && okGrade) ? '' : 'none';
+
+              let okMissing = true;
+              if (id === 'sold-table' && evMissingMode !== 'off') {{
+                const k = keyFor(tr);
+                if (evMissingMode === 'ebay_missing_shortboxed') {{
+                  okMissing = (s === 'ebay') && !sbKeys.has(k);
+                }} else if (evMissingMode === 'shortboxed_missing_ebay') {{
+                  okMissing = (s === 'shortboxed') && !ebayKeys.has(k);
+                }}
+              }}
+
+              tr.style.display = (okSrc && okGrade && okMissing) ? '' : 'none';
             }});
           }});
         }}
