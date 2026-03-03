@@ -207,6 +207,27 @@ def comp_exists(conn, comic_id: int, source: str, listing_type: str, price: floa
     return row is not None
 
 
+def find_comp_for_upsert(conn, comic_id: int, listing_type: str, price: float, sold_date: str | None):
+    """Find an existing comp row representing the same sale/listing regardless of source/grade.
+
+    This enables re-import to update source and grade instead of creating duplicates.
+    """
+    row = conn.execute(
+        """
+        SELECT id
+        FROM market_comps
+        WHERE comic_id=?
+          AND listing_type=?
+          AND abs(COALESCE(price,0) - ?) < 0.005
+          AND COALESCE(sold_date,'') = COALESCE(?, '')
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        (comic_id, listing_type, float(price), sold_date),
+    ).fetchone()
+    return row[0] if row else None
+
+
 def _normalize_photo_url(url: str):
     u = (url or "").strip()
     if not u:
@@ -1867,11 +1888,37 @@ def manual_comps_add(
         return RedirectResponse(url=f"{target}{joiner}msg=Price+missing+and+could+not+parse+from+notes", status_code=303)
 
     sold_dt = (sold_date or '').strip() or None
-    if comp_exists(conn, comic_id, src, lt, float(px), sold_dt, gnum):
+    existing_id = find_comp_for_upsert(conn, comic_id, lt, float(px), sold_dt)
+    if existing_id is not None:
+        conn.execute(
+            """
+            UPDATE market_comps
+            SET source=?, grade_numeric=?, grade_company=?, url=?, match_score=?, raw_payload=?
+            WHERE id=?
+            """,
+            (
+                src,
+                gnum,
+                (grade_company or '').strip() or None,
+                (url or '').strip() or None,
+                float(match_score or 0.97),
+                (notes or 'manual ui').strip(),
+                existing_id,
+            ),
+        )
+        conn.commit()
         conn.close()
+
+        if recalc:
+            try:
+                root = Path(__file__).resolve().parents[1]
+                subprocess.run(["python3", str(root / "scripts" / "price_suggestions.py")], cwd=str(root), check=False)
+            except Exception:
+                pass
+
         target = return_to.strip() or '/manual-comps'
         joiner = '&' if '?' in target else '?'
-        return RedirectResponse(url=f"{target}{joiner}msg=Duplicate+comp+ignored", status_code=303)
+        return RedirectResponse(url=f"{target}{joiner}msg=Existing+comp+updated+(source/grade)", status_code=303)
 
     conn.execute(
         """
@@ -1947,13 +1994,30 @@ def manual_comps_import_text(
 
     inserted = 0
     skipped_dups = 0
+    updated_existing = 0
     for r in rows:
         row_grade = (default_grade if src == 'shortboxed' and default_grade is not None else r.get('grade_numeric'))
         row_date = r.get('sold_date')
         row_price = float(r['price'])
 
-        if comp_exists(conn, comic_id, src, lt, row_price, row_date, row_grade):
-            skipped_dups += 1
+        existing_id = find_comp_for_upsert(conn, comic_id, lt, row_price, row_date)
+        if existing_id is not None:
+            conn.execute(
+                """
+                UPDATE market_comps
+                SET source=?, grade_numeric=?, grade_company=?, match_score=?, raw_payload=?
+                WHERE id=?
+                """,
+                (
+                    src,
+                    row_grade,
+                    (grade_company or '').strip() or None,
+                    0.96,
+                    r.get('raw_line') or 'bulk import',
+                    existing_id,
+                ),
+            )
+            updated_existing += 1
             continue
 
         before = conn.total_changes
@@ -1994,7 +2058,7 @@ def manual_comps_import_text(
 
     target = return_to.strip() or '/manual-comps'
     joiner = '&' if '?' in target else '?'
-    return RedirectResponse(url=f"{target}{joiner}msg=Imported+{inserted}+sales+rows+({skipped_dups}+duplicates+skipped)", status_code=303)
+    return RedirectResponse(url=f"{target}{joiner}msg=Imported+{inserted}+rows,+updated+{updated_existing},+skipped+{skipped_dups}", status_code=303)
 
 
 @app.get('/comics/{comic_id}/edit', response_class=HTMLResponse)
