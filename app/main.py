@@ -203,6 +203,25 @@ def parse_bulk_sales_text(block: str):
     return rows
 
 
+def ensure_manual_stage_table(conn):
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS manual_comp_stage (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          comic_id INTEGER NOT NULL,
+          source TEXT NOT NULL,
+          listing_type TEXT NOT NULL,
+          grade_company TEXT,
+          grade_numeric REAL,
+          price REAL NOT NULL,
+          sold_date TEXT,
+          raw_line TEXT,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
+
+
 def exec_retry(conn, sql: str, params=(), attempts: int = 6, sleep_s: float = 0.25):
     last = None
     for _ in range(attempts):
@@ -1067,6 +1086,26 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
     sold_chart = render_chart(sold_evidence, c.get("grade_numeric"), c.get("market_price"), "#1d4ed8", "Sold comps curve", "sold")
     active_chart = render_chart(active_evidence, c.get("grade_numeric"), c.get("active_anchor_price"), "#b45309", "Active/offer curve", "active")
 
+    conn2 = get_conn()
+    ensure_manual_stage_table(conn2)
+    staged = conn2.execute(
+        """
+        SELECT id, source, listing_type, price, sold_date, grade_numeric, grade_company, raw_line
+        FROM manual_comp_stage
+        WHERE comic_id=?
+        ORDER BY id DESC
+        LIMIT 500
+        """,
+        (c.get('id'),),
+    ).fetchall()
+    conn2.close()
+
+    staged_rows_html = ""
+    for s in staged:
+        staged_rows_html += f"<tr><td>{escape(s['source'] or '')}</td><td>{escape(s['listing_type'] or '')}</td><td>{fmt_money(s['price'])}</td><td>{escape(s['sold_date'] or '')}</td><td>{s['grade_numeric'] or ''}</td><td>{escape(s['grade_company'] or '')}</td><td>{escape((s['raw_line'] or '')[:200])}</td></tr>"
+    if not staged_rows_html:
+        staged_rows_html = "<tr><td colspan='7'>No staged imports yet for this comic.</td></tr>"
+
     return f"""
     <html><head><title>FMV Evidence - {escape(c.get('title') or '')} #{escape(str(c.get('issue') or ''))}</title>
     <style>
@@ -1135,8 +1174,8 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
       </details>
 
       <details style='margin:8px 0 12px; border:1px solid #ddd; border-radius:8px; background:#fff; padding:8px 10px;'>
-        <summary style='cursor:pointer; font-weight:600;'>Import pasted sales block (Shortboxed/CovrPrice)</summary>
-        <form method='post' action='/manual-comps/import-text' style='margin-top:8px;'>
+        <summary style='cursor:pointer; font-weight:600;'>Stage pasted sales block (Shortboxed/CovrPrice)</summary>
+        <form method='post' action='/manual-comps/stage-text' style='margin-top:8px;'>
           <input type='hidden' name='comic_id' value='{c.get('id')}'>
           <input type='hidden' name='return_to' value='/comics/{c.get('id')}/evidence'>
           <div style='display:grid; grid-template-columns: repeat(4, minmax(120px,1fr)); gap:8px;'>
@@ -1154,8 +1193,19 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
           </div>
           <label style='display:block; margin-top:8px;'>Paste sales lines (one per line or whole block)</label>
           <textarea name='text_block' rows='8' style='width:100%;' placeholder='Example: 7.5 Very Fine- [VF-] $77 $71 11/27/25'></textarea>
-          <label style='display:inline-block; margin-top:8px;'><input name='recalc' type='checkbox' value='1' checked> recalculate now</label>
-          <button type='submit' style='margin-left:8px;'>Import block</button>
+          <button type='submit' style='margin-left:8px;'>Extract to Stage</button>
+        </form>
+
+        <div style='margin-top:10px;'><b>Staged rows (not merged yet)</b></div>
+        <table style='margin-top:6px; width:100%; border-collapse:collapse;'>
+          <thead><tr><th>Platform</th><th>Type</th><th>Price</th><th>Date</th><th>Grade</th><th>Company</th><th>Raw line</th></tr></thead>
+          <tbody>{staged_rows_html}</tbody>
+        </table>
+
+        <form method='post' action='/manual-comps/merge-staged' style='margin-top:8px;'>
+          <input type='hidden' name='comic_id' value='{c.get('id')}'>
+          <input type='hidden' name='return_to' value='/comics/{c.get('id')}/evidence'>
+          <button type='submit'>Merge staged rows into evidence</button>
         </form>
       </details>
 
@@ -2091,18 +2141,18 @@ def manual_comps_add(
     return RedirectResponse(url=f"{target}{joiner}msg=Comp+added+and+pricing+updated", status_code=303)
 
 
-@app.post('/manual-comps/import-text')
-def manual_comps_import_text(
+@app.post('/manual-comps/stage-text')
+def manual_comps_stage_text(
     comic_id: int = Form(...),
     source: str = Form('manual'),
     listing_type: str = Form('sold'),
     grade_company: str = Form('CGC'),
     default_sold_date: str = Form(''),
     text_block: str = Form(''),
-    recalc: str | None = Form(None),
     return_to: str = Form(''),
 ):
     conn = get_conn()
+    ensure_manual_stage_table(conn)
     c = conn.execute("SELECT title, issue, grade_numeric FROM comics WHERE id=?", (comic_id,)).fetchone()
     if not c:
         conn.close()
@@ -2120,12 +2170,9 @@ def manual_comps_import_text(
     lt = listing_type if listing_type in ('sold', 'active', 'offer') else 'sold'
     src = (source or 'manual').strip().lower()
 
-    # Replace-source mode: clear existing rows from this source for this comic/type before re-import.
-    deleted = exec_retry(
-        conn,
-        "DELETE FROM market_comps WHERE comic_id=? AND lower(source)=lower(?) AND listing_type=?",
-        (comic_id, src, lt),
-    ).rowcount
+    # replace staged rows for same comic/source/type
+    exec_retry(conn, "DELETE FROM manual_comp_stage WHERE comic_id=? AND lower(source)=lower(?) AND listing_type=?", (comic_id, src, lt))
+
     default_grade = None
     try:
         default_grade = float(c['grade_numeric']) if c['grade_numeric'] is not None else None
@@ -2133,81 +2180,91 @@ def manual_comps_import_text(
         default_grade = None
 
     fallback_date = (default_sold_date or '').strip() or None
-
     inserted = 0
-    skipped_dups = 0
-    updated_existing = 0
     skipped_missing_date = 0
+
     for r in rows:
         row_grade = (default_grade if src == 'shortboxed' and default_grade is not None else r.get('grade_numeric'))
         row_date = r.get('sold_date') or fallback_date
         row_price = float(r['price'])
-
         if src == 'shortboxed' and lt == 'sold' and not row_date:
             skipped_missing_date += 1
             continue
-
-        existing_id = find_comp_for_upsert(conn, comic_id, lt, row_price, row_date)
-        if existing_id is not None:
-            exec_retry(
-                conn,
-                """
-                UPDATE market_comps
-                SET source=?, grade_numeric=?, grade_company=?, match_score=?, raw_payload=?
-                WHERE id=?
-                """,
-                (
-                    src,
-                    row_grade,
-                    (grade_company or '').strip() or None,
-                    0.96,
-                    r.get('raw_line') or 'bulk import',
-                    existing_id,
-                ),
-            )
-            updated_existing += 1
-            continue
-
-        before = conn.total_changes
         exec_retry(
             conn,
             """
-            INSERT OR IGNORE INTO market_comps
+            INSERT INTO manual_comp_stage (comic_id, source, listing_type, grade_company, grade_numeric, price, sold_date, raw_line)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (comic_id, src, lt, (grade_company or '').strip() or None, row_grade, row_price, row_date, r.get('raw_line') or 'bulk import'),
+        )
+        inserted += 1
+
+    conn.commit()
+    conn.close()
+
+    target = return_to.strip() or '/manual-comps'
+    joiner = '&' if '?' in target else '?'
+    return RedirectResponse(url=f"{target}{joiner}msg=Staged+{inserted}+rows,+missing_date+{skipped_missing_date}", status_code=303)
+
+
+@app.post('/manual-comps/merge-staged')
+def manual_comps_merge_staged(comic_id: int = Form(...), return_to: str = Form('')):
+    conn = get_conn()
+    ensure_manual_stage_table(conn)
+
+    staged = conn.execute("SELECT source, listing_type, grade_company, grade_numeric, price, sold_date, raw_line FROM manual_comp_stage WHERE comic_id=? ORDER BY id", (comic_id,)).fetchall()
+    if not staged:
+        conn.close()
+        target = return_to.strip() or '/manual-comps'
+        joiner = '&' if '?' in target else '?'
+        return RedirectResponse(url=f"{target}{joiner}msg=No+staged+rows+to+merge", status_code=303)
+
+    # replace existing by source/type groups
+    groups = sorted({(str(r['source']).lower(), str(r['listing_type'])) for r in staged})
+    removed = 0
+    for src, lt in groups:
+        removed += exec_retry(conn, "DELETE FROM market_comps WHERE comic_id=? AND lower(source)=lower(?) AND listing_type=?", (comic_id, src, lt)).rowcount
+
+    c = conn.execute("SELECT title, issue FROM comics WHERE id=?", (comic_id,)).fetchone()
+    inserted = 0
+    for r in staged:
+        exec_retry(
+            conn,
+            """
+            INSERT INTO market_comps
             (comic_id, source, listing_type, title, issue, grade_numeric, grade_company,
              is_raw, is_signed, price, shipping, sold_date, url, match_score, raw_payload)
             VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, 0, ?, NULL, 0.96, ?)
             """,
             (
                 comic_id,
-                src,
-                lt,
+                str(r['source']).lower(),
+                r['listing_type'],
                 c['title'],
                 c['issue'],
-                row_grade,
-                (grade_company or '').strip() or None,
-                row_price,
-                row_date,
-                r.get('raw_line') or 'bulk import',
+                r['grade_numeric'],
+                r['grade_company'],
+                float(r['price']),
+                r['sold_date'],
+                r['raw_line'] or 'staged merge',
             ),
         )
-        if conn.total_changes > before:
-            inserted += 1
-        else:
-            skipped_dups += 1
+        inserted += 1
 
+    exec_retry(conn, "DELETE FROM manual_comp_stage WHERE comic_id=?", (comic_id,))
     conn.commit()
     conn.close()
 
-    if recalc:
-        try:
-            root = Path(__file__).resolve().parents[1]
-            subprocess.run(["python3", str(root / "scripts" / "price_suggestions.py")], cwd=str(root), check=False)
-        except Exception:
-            pass
+    try:
+        root = Path(__file__).resolve().parents[1]
+        subprocess.run(["python3", str(root / "scripts" / "price_suggestions.py")], cwd=str(root), check=False)
+    except Exception:
+        pass
 
     target = return_to.strip() or '/manual-comps'
     joiner = '&' if '?' in target else '?'
-    return RedirectResponse(url=f"{target}{joiner}msg=Removed+{deleted}+existing+{src}+rows,+imported+{inserted},+updated+{updated_existing},+skipped+{skipped_dups},+missing_date+{skipped_missing_date}", status_code=303)
+    return RedirectResponse(url=f"{target}{joiner}msg=Merged+{inserted}+staged+rows+(removed+{removed}+old+rows)", status_code=303)
 
 
 @app.get('/comics/{comic_id}/edit', response_class=HTMLResponse)
