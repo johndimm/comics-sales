@@ -224,6 +224,21 @@ def main():
             if raw_near:
                 universal_market = round(max(universal_market, max(raw_near) * 1.05), 2)
 
+            # Monotonic sanity guard for slabs:
+            # if nearby *higher* certified grades are selling lower, cap this grade below them.
+            higher_near = [
+                float(r["price"]) for r in rows
+                if float(r["price"]) > 0
+                and (r["grade_company"] or "").strip().upper() in {"CGC", "CBCS"}
+                and r["grade_numeric"] is not None
+                and float(r["grade_numeric"]) > float(tgt_grade)
+                and float(r["grade_numeric"]) <= float(tgt_grade) + 2.0
+            ]
+            if higher_near:
+                higher_med = median_val(higher_near)
+                if higher_med is not None:
+                    universal_market = round(min(universal_market, higher_med * 0.98), 2)
+
         qualified_market = round(universal_market * 0.6, 2)
 
         qual_mult = 0.6 if c["qualified_flag"] else 1.0
