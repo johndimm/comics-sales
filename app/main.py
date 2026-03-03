@@ -180,6 +180,42 @@ def parse_bulk_sales_text(block: str):
     if not text:
         return rows
 
+    # First pass: global extractor for provider-style inline streams.
+    # Example: "eBay - Auction Dec 14, 2025 $60 eBay - Best offer ..."
+    stream_pat = re.compile(
+        r"(?P<src>eBay|Shortboxed|Third Party)\s*[-]?\s*"
+        r"(?P<kind>Auction|Best\s+offer|Fixed\s+price)?\s*"
+        r"(?P<date>(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2},\s+\d{4}|\d{2}/\d{2}/\d{2,4}|\d{4}-\d{2}-\d{2})\s*"
+        r"\$\s*(?P<price>[\d,]+(?:\.\d{1,2})?)",
+        re.I,
+    )
+    stream_rows = []
+    for m in stream_pat.finditer(text):
+        src_raw = (m.group('src') or '').lower()
+        src = 'shortboxed' if 'shortboxed' in src_raw else ('ebay' if 'ebay' in src_raw else ('third_party' if 'third' in src_raw else None))
+        ds = m.group('date') or ''
+        sold_date = None
+        if re.match(r"\d{4}-\d{2}-\d{2}", ds):
+            sold_date = ds
+        elif re.match(r"\d{2}/\d{2}/\d{2,4}", ds):
+            mm, dd, yy = ds.split('/')
+            if len(yy) == 2:
+                yy = '20' + yy
+            sold_date = f"{yy}-{mm}-{dd}"
+        else:
+            dm = re.search(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2}),\s+(\d{4})\b", ds, re.I)
+            if dm:
+                mon = month_map.get(dm.group(1).lower()[:3])
+                sold_date = f"{dm.group(3)}-{mon}-{dm.group(2).zfill(2)}"
+        try:
+            price = float((m.group('price') or '').replace(',', ''))
+        except Exception:
+            continue
+        stream_rows.append({"price": price, "sold_date": sold_date, "grade_numeric": None, "raw_line": m.group(0), "source": src})
+
+    if len(stream_rows) >= 3:
+        return stream_rows
+
     # If the paste is one long line, split into logical sales chunks by platform markers.
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     if len(lines) <= 2 and text.count('$') >= 3:
