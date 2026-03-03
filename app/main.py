@@ -2446,31 +2446,48 @@ def manual_comps_stage_text(
         joiner = '&' if '?' in target else '?'
         return RedirectResponse(url=f"{target}{joiner}msg=Comic+not+found", status_code=303)
 
-    # Always clear staging area for this comic before importing a new block.
-    exec_retry(conn, "DELETE FROM manual_comp_stage WHERE comic_id=?", (comic_id,))
-
     rows = parse_bulk_sales_text(text_block)
     parsed_total = len(rows)
     if not rows:
-        conn.commit()
         if wants_json:
-            staged_rows = []
+            staged = conn.execute(
+                """
+                SELECT source, platform, listing_type, price, sold_date, grade_numeric, grade_company, raw_line
+                FROM manual_comp_stage
+                WHERE comic_id=?
+                ORDER BY id
+                """,
+                (comic_id,),
+            ).fetchall()
+            staged_rows = [
+                {
+                    "source": s['source'] or '',
+                    "platform": s['platform'] or '',
+                    "listing_type": s['listing_type'] or '',
+                    "price": s['price'],
+                    "sold_date": s['sold_date'] or '',
+                    "grade_numeric": s['grade_numeric'],
+                    "grade_company": s['grade_company'] or '',
+                    "raw_line": s['raw_line'] or '',
+                }
+                for s in staged
+            ]
             conn.close()
             return JSONResponse({
-                "ok": True,
-                "message": "No parseable sales rows found (staging cleared)",
-                "staged_count": 0,
-                "staged_unique_count": 0,
+                "ok": False,
+                "error": "No parseable sales rows found; staging left unchanged",
+                "staged_count": len(staged_rows),
+                "staged_unique_count": len(staged_rows),
                 "staged_rows": staged_rows,
                 "parsed_total": parsed_total,
                 "inserted": 0,
                 "skipped_missing_date": 0,
                 "sources": "",
-            })
+            }, status_code=400)
         conn.close()
         target = return_to.strip() or '/manual-comps'
         joiner = '&' if '?' in target else '?'
-        return RedirectResponse(url=f"{target}{joiner}msg=No+parseable+sales+rows+found+(staging+cleared)", status_code=303)
+        return RedirectResponse(url=f"{target}{joiner}msg=No+parseable+sales+rows+found+(staging+unchanged)", status_code=303)
 
     lt = listing_type if listing_type in ('sold', 'active', 'offer') else 'sold'
     src = (source or 'manual').strip().lower()
@@ -2496,25 +2513,48 @@ def manual_comps_stage_text(
         to_stage.append((row_src, row_grade, row_price, row_date, r.get('raw_line') or 'bulk import'))
 
     if not to_stage:
-        conn.commit()
         if wants_json:
-            staged_rows = []
+            staged = conn.execute(
+                """
+                SELECT source, platform, listing_type, price, sold_date, grade_numeric, grade_company, raw_line
+                FROM manual_comp_stage
+                WHERE comic_id=?
+                ORDER BY id
+                """,
+                (comic_id,),
+            ).fetchall()
+            staged_rows = [
+                {
+                    "source": s['source'] or '',
+                    "platform": s['platform'] or '',
+                    "listing_type": s['listing_type'] or '',
+                    "price": s['price'],
+                    "sold_date": s['sold_date'] or '',
+                    "grade_numeric": s['grade_numeric'],
+                    "grade_company": s['grade_company'] or '',
+                    "raw_line": s['raw_line'] or '',
+                }
+                for s in staged
+            ]
             conn.close()
             return JSONResponse({
-                "ok": True,
-                "message": "Nothing staged (likely date parse failed). Staging cleared",
-                "staged_count": 0,
-                "staged_unique_count": 0,
+                "ok": False,
+                "error": "Nothing stageable from this block (likely missing dates). Staging left unchanged",
+                "staged_count": len(staged_rows),
+                "staged_unique_count": len(staged_rows),
                 "staged_rows": staged_rows,
                 "parsed_total": parsed_total,
                 "inserted": 0,
                 "skipped_missing_date": skipped_missing_date,
                 "sources": "",
-            })
+            }, status_code=400)
         conn.close()
         target = return_to.strip() or '/manual-comps'
         joiner = '&' if '?' in target else '?'
         return RedirectResponse(url=f"{target}{joiner}msg=Nothing+staged+(likely+date+parse+failed).+Previous+staging+kept", status_code=303)
+
+    # Replace staged set only when we have rows that will actually be staged.
+    exec_retry(conn, "DELETE FROM manual_comp_stage WHERE comic_id=?", (comic_id,))
 
     inserted = 0
     src_counts = {}
