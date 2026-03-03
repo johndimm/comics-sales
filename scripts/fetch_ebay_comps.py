@@ -511,18 +511,26 @@ def is_likely_sold_item(item: Dict[str, Any]) -> bool:
         return False
 
 
-def get_targets(max_targets: Optional[int]):
+def get_targets(max_targets: Optional[int], comic_id: Optional[int] = None):
     conn = get_conn()
+    where_extra = ""
+    params = []
+    if comic_id is not None:
+        where_extra = " AND id = ?"
+        params.append(int(comic_id))
+
     rows = conn.execute(
-        """
+        f"""
         SELECT
           id, title, issue, year, grade_numeric,
           CASE WHEN cgc_cert IS NOT NULL AND TRIM(cgc_cert)<>'' THEN 1 ELSE 0 END AS is_slabbed
         FROM comics
         WHERE status IN ('unlisted','drafted')
           AND sold_price IS NULL
+          {where_extra}
         ORDER BY title, issue_sort
-        """
+        """,
+        tuple(params),
     ).fetchall()
     conn.close()
     out = list(rows)
@@ -538,10 +546,11 @@ def upsert_api_comps(
     include_active: bool = False,
     active_photo_override: bool = False,
     photo_hash_threshold: int = 16,
+    comic_id: Optional[int] = None,
 ):
     token = get_oauth_token()
     own_markers = get_own_seller_markers()
-    targets = get_targets(max_targets)
+    targets = get_targets(max_targets, comic_id=comic_id)
 
     conn = get_conn()
     ensure_market_comp_columns(conn)
@@ -685,6 +694,7 @@ def main():
     ap.add_argument("--photo-hash-threshold", type=int, default=16, help="Max image hash Hamming distance for photo override")
     ap.add_argument("--limit", type=int, default=50, help="Results per comic query in API mode")
     ap.add_argument("--max-targets", type=int, default=None, help="Cap number of inventory comics to process")
+    ap.add_argument("--comic-id", type=int, default=None, help="Process only one comic id")
     ap.add_argument("--min-score", type=float, default=0.45, help="Minimum similarity score to keep a comp")
     args = ap.parse_args()
 
@@ -700,6 +710,7 @@ def main():
             include_active=args.include_active,
             active_photo_override=args.active_photo_override,
             photo_hash_threshold=args.photo_hash_threshold,
+            comic_id=args.comic_id,
         )
         return
 
