@@ -160,3 +160,6 @@
 {"createdAt": "2026-03-03T18:14:39.277671Z", "offerId": "122869189011", "title": "Fantastic Four #56", "price": "102.84", "revised": true, "reason": "target_price_update"}
 {"createdAt": "2026-03-03T18:14:41.649533Z", "offerId": "123902148011", "title": "Mighty Thor #134", "price": "168.53", "revised": true, "reason": "target_price_update"}
 {"createdAt": "2026-03-03T18:14:45.148279Z", "offerId": "123902152011", "title": "X-Men #23", "price": "125.83", "revised": true, "reason": "target_price_update"}
+{"createdAt": "2026-03-04T02:55:26.469622Z", "offerId": "122869189011", "title": "Fantastic Four #56", "price": "127.49", "revised": true, "reason": "target_price_v2_update"}
+{"createdAt": "2026-03-04T02:55:28.325302Z", "offerId": "123902152011", "title": "X-Men #23", "price": "105.00", "revised": true, "reason": "target_price_v2_update"}
+{"createdAt": "2026-03-04T02:55:31.198377Z", "offerId": "123902148011", "title": "Mighty Thor #134", "price": "111.54", "revised": true, "reason": "target_price_v2_update"}
