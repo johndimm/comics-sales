@@ -1876,7 +1876,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
           }});
         }}
         (() => {{
-          const dots = Array.from(document.querySelectorAll('.chart-dot'));
+          const dots = Array.from(document.querySelectorAll('.chart-dot, .chart-self-dot'));
           function clearHighlight() {{
             document.querySelectorAll('tr.comp-highlight').forEach(r => r.classList.remove('comp-highlight'));
             dots.forEach(d => d.classList.remove('active'));
@@ -1908,6 +1908,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
               dot.classList.add('active');
               const table = dot.getAttribute('data-table');
               const compId = dot.getAttribute('data-comp-id');
+              if (!table || !compId) return;
               const row = document.getElementById(`${{table}}-row-${{compId}}`);
               if (row) {{
                 row.classList.add('comp-highlight');
