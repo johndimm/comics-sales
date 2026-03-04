@@ -1116,6 +1116,24 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             return False
         return True
 
+    def _trim_outlier_points(pts):
+        vals = sorted(float(p["price"]) for p in pts if p.get("price") is not None)
+        if len(vals) < 8:
+            return pts
+        def _q(vs, q):
+            i = (len(vs) - 1) * q
+            lo = int(i)
+            hi = min(len(vs) - 1, lo + 1)
+            frac = i - lo
+            return vs[lo] * (1 - frac) + vs[hi] * frac
+        q1 = _q(vals, 0.25)
+        q3 = _q(vals, 0.75)
+        iqr = max(1e-9, q3 - q1)
+        lo = q1 - 2.0 * iqr
+        hi = q3 + 2.0 * iqr
+        trimmed = [p for p in pts if lo <= float(p["price"]) <= hi]
+        return trimmed if len(trimmed) >= max(4, int(0.5 * len(pts))) else pts
+
     def render_chart(points, this_grade, this_price, color, title, table_name, self_tip=""):
         w, h, pad = 520, 220, 28
         raw_dot_color = "#dc2626"   # red
@@ -1134,6 +1152,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             for p in points
             if p.get("grade_numeric") is not None and p.get("price") is not None
         ]
+        pts = _trim_outlier_points(pts)
         if not pts:
             return f"<div class='muted'>{title}: not enough graded points.</div>"
         xs = [p["grade"] for p in pts]
@@ -1174,8 +1193,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             circles += (
                 f"<circle class='chart-dot' data-table='{table_name}' data-comp-id='{p['comp_id']}' "
                 f"data-tip='{title_text}' "
-                f"cx='{cx:.1f}' cy='{cy:.1f}' r='5.5' fill='{dot_color}' opacity='0.9' style='cursor:pointer;'>"
-                f"<title>{title_text}</title></circle>"
+                f"cx='{cx:.1f}' cy='{cy:.1f}' r='5.5' fill='{dot_color}' opacity='0.9' style='cursor:pointer;'></circle>"
             )
 
         def _series(group_pts):
