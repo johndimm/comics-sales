@@ -1032,12 +1032,12 @@ def decision_queue(
             if cap_p75 is not None and active_n >= 8:
                 target_v2 = min(target_v2, round(float(cap_p75) * 1.05, 2))
 
-            # Ask should not dip below FMV v2 unless floor forces higher/lower strategy later.
+            # Ask should not dip below FMV v2, with v2-native floor guard.
             target_v2 = max(target_v2, round(float(market_v2) * 1.02, 2))
 
-            floor = d.get("floor_price")
-            if floor is not None:
-                target_v2 = max(target_v2, float(floor))
+            conf = str(d.get("confidence") or "").lower()
+            floor_v2 = round(float(market_v2) * (0.92 if conf == "high" else 0.88), 2)
+            target_v2 = max(target_v2, floor_v2)
 
         d["market_price_v2"] = round(float(market_v2), 2) if market_v2 is not None else None
         d["target_price_v2"] = round(float(target_v2), 2) if target_v2 is not None else None
@@ -1716,8 +1716,9 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         if active_p75 is not None and active_n >= 8:
             target_v2 = min(target_v2, round(float(active_p75) * 1.05, 2))
         target_v2 = max(target_v2, round(float(market_v2) * 1.02, 2))
-        if priced.get("floor_price") is not None:
-            target_v2 = max(target_v2, float(priced.get("floor_price")))
+        conf = str(c.get("confidence") or "").lower()
+        floor_v2 = round(float(market_v2) * (0.92 if conf == "high" else 0.88), 2)
+        target_v2 = max(target_v2, floor_v2)
 
     conn2 = get_conn()
     ensure_manual_stage_table(conn2)
