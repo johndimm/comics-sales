@@ -1113,7 +1113,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             return False
         return True
 
-    def render_chart(points, this_grade, this_price, color, title, table_name):
+    def render_chart(points, this_grade, this_price, color, title, table_name, self_tip=""):
         w, h, pad = 520, 220, 28
         raw_dot_color = "#dc2626"   # red
         slab_dot_color = "#2563eb"  # blue
@@ -1231,7 +1231,11 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             est_price = slab_est if slab_est is not None else raw_est
             dot_price = est_price if est_price is not None else this_price
             if dot_price is not None:
-                this_dot = f"<circle cx='{sx(float(this_grade)):.1f}' cy='{sy(float(dot_price)):.1f}' r='5' fill='#111' />"
+                tt = escape(self_tip or f"Your comic • Grade {float(this_grade):.1f} • FMV {fmt_money(this_price)}")
+                this_dot = (
+                    f"<circle class='chart-self-dot' data-tip='{tt}' cx='{sx(float(this_grade)):.1f}' cy='{sy(float(dot_price)):.1f}' "
+                    f"r='6' fill='#111' style='cursor:pointer;'><title>{tt}</title></circle>"
+                )
 
         return f"""
         <div class='chart-card'>
@@ -1266,7 +1270,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         m = n // 2
         return vals[m] if n % 2 == 1 else (vals[m - 1] + vals[m]) / 2.0
 
-    def render_recent_close_grade_chart(points, this_grade, title, table_name):
+    def render_recent_close_grade_chart(points, this_grade, title, table_name, self_fmv=None, self_tip=""):
         if this_grade is None:
             return f"<div class='muted'>{title}: no target grade.</div>"
 
@@ -1325,6 +1329,16 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             )
 
         pts = " ".join([f"{sx(p['date']):.1f},{sy(p['price']):.1f}" for p in close])
+
+        self_dot = ""
+        dot_y = self_fmv if self_fmv is not None else _median([p["price"] for p in close])
+        if dot_y is not None:
+            tt = escape(self_tip or f"Your comic • FMV {fmt_money(dot_y)}")
+            self_dot = (
+                f"<circle class='chart-self-dot' data-tip='{tt}' cx='{sx(d1):.1f}' cy='{sy(float(dot_y)):.1f}' "
+                f"r='6' fill='#111' style='cursor:pointer;'><title>{tt}</title></circle>"
+            )
+
         return f"""
         <div class='chart-card'>
           <div style='font-weight:600; margin-bottom:4px;'>{title}</div>
@@ -1334,6 +1348,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             <line x1='{pad}' y1='{pad}' x2='{pad}' y2='{h-pad}' stroke='#bbb'/>
             <polyline fill='none' stroke='#7c3aed' stroke-width='2' points='{pts}' opacity='0.8'/>
             {circles}
+            {self_dot}
             <text x='{w/2:.0f}' y='{h-4}' font-size='11' text-anchor='middle' fill='#555'>Sold date</text>
             <text x='10' y='{h/2:.0f}' font-size='11' fill='#555' transform='rotate(-90 10,{h/2:.0f})' text-anchor='middle'>Price</text>
           </svg>
@@ -1399,9 +1414,14 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
     if not active_rows_html:
         active_rows_html = "<tr><td colspan='13'>No active/offer rows yet.</td></tr>"
 
-    sold_chart = render_chart(sold_evidence, c.get("grade_numeric"), c.get("market_price"), "#1d4ed8", "Sold comps curve", "sold")
-    active_chart = render_chart(active_evidence, c.get("grade_numeric"), c.get("active_anchor_price"), "#b45309", "Active/offer curve", "active")
-    close_grade_chart = render_recent_close_grade_chart(sold_evidence, c.get("grade_numeric"), "Recent close-grade sold timeline (±0.5)", "sold")
+    self_tip = (
+        f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • "
+        f"Grade {float(c.get('grade_numeric')):.1f}" if c.get('grade_numeric') is not None else
+        f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''}"
+    )
+    sold_chart = render_chart(sold_evidence, c.get("grade_numeric"), c.get("market_price"), "#1d4ed8", "Sold comps curve", "sold", self_tip=self_tip)
+    active_chart = render_chart(active_evidence, c.get("grade_numeric"), c.get("active_anchor_price"), "#b45309", "Active/offer curve", "active", self_tip=self_tip)
+    close_grade_chart = render_recent_close_grade_chart(sold_evidence, c.get("grade_numeric"), "Recent close-grade sold timeline (±0.5)", "sold", self_fmv=c.get("market_price"), self_tip=self_tip)
 
     today = datetime.now().date()
     close_prices = []
