@@ -44,7 +44,7 @@ CBCS_RE = re.compile(r"\bCBCS\b", re.I)
 RAW_HINT_RE = re.compile(r"\braw\b|\bungraded\b", re.I)
 SIGNED_RE = re.compile(r"\b(signed|signature series|ss)\b", re.I)
 YEAR_RE = re.compile(r"\b(19\d{2}|20\d{2})\b")
-EXCLUDE_TITLE_RE = re.compile(r"\b(reprint|variant|facsimile|toy\s*biz|promo|marvel\s*legends|lot\s*of|set\s*of|blank\s*cover|homage|incentive|ratio\s*variant|marvel\s*team\s*up|signed|signature\s*series|\bss\b|virgin|megacon|presale|bermejo|joe\s*kelly|big\s*time)\b", re.I)
+EXCLUDE_TITLE_RE = re.compile(r"\b(reprint|variant|facsimile|toy\s*biz|promo|marvel\s*legends|lot\s*of|set\s*of|\blot\b|blank\s*cover|homage|incentive|ratio\s*variant|marvel\s*team\s*up|signed|signature\s*series|\bss\b|virgin|megacon|presale|bermejo|joe\s*kelly|big\s*time)\b", re.I)
 VOL_RE = re.compile(r"\bvol\.?\s*([0-9]+)\b", re.I)
 ANNUAL_RE = re.compile(r"\bannual\b", re.I)
 
