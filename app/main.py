@@ -131,6 +131,35 @@ def compute_trend(prices_desc: list[float]):
     return (label, round(pct, 1))
 
 
+def _quantile(vals: list[float], q: float):
+    if not vals:
+        return None
+    s = sorted(float(v) for v in vals)
+    i = (len(s) - 1) * q
+    lo = int(i)
+    hi = min(len(s) - 1, lo + 1)
+    f = i - lo
+    return s[lo] * (1 - f) + s[hi] * f
+
+
+def _median(vals: list[float]):
+    return _quantile(vals, 0.5)
+
+
+def _trim_iqr(vals: list[float], mult: float = 2.0):
+    xs = [float(v) for v in vals if v is not None]
+    if len(xs) < 8:
+        return xs
+    q1 = _quantile(xs, 0.25)
+    q3 = _quantile(xs, 0.75)
+    if q1 is None or q3 is None:
+        return xs
+    iqr = max(1e-9, q3 - q1)
+    lo, hi = q1 - mult * iqr, q3 + mult * iqr
+    kept = [v for v in xs if lo <= v <= hi]
+    return kept if len(kept) >= max(4, int(0.5 * len(xs))) else xs
+
+
 def parse_price_from_text(s: str | None):
     txt = (s or "").strip()
     if not txt:
@@ -887,10 +916,11 @@ def decision_queue(
     ).fetchall()
 
     trend_map = {}
+    close_stats = {}
     comic_ids = [r["id"] for r in rows]
     if comic_ids:
         placeholders = ",".join(["?"] * len(comic_ids))
-        comp_rows = conn.execute(
+        sold_rows = conn.execute(
             f"""
             SELECT comic_id, price, id
             FROM market_comps
@@ -902,10 +932,55 @@ def decision_queue(
             comic_ids,
         ).fetchall()
         grouped = {}
-        for cr in comp_rows:
+        for cr in sold_rows:
             grouped.setdefault(cr["comic_id"], []).append(cr["price"])
         for cid, prices in grouped.items():
             trend_map[cid] = compute_trend(prices)
+
+        all_comp_rows = conn.execute(
+            f"""
+            SELECT comic_id, listing_type, price, grade_numeric
+            FROM market_comps
+            WHERE listing_type IN ('sold','active')
+              AND price IS NOT NULL
+              AND grade_numeric IS NOT NULL
+              AND comic_id IN ({placeholders})
+            """,
+            comic_ids,
+        ).fetchall()
+        by_cid = {}
+        for cr in all_comp_rows:
+            by_cid.setdefault(cr["comic_id"], []).append(cr)
+
+        grade_by_cid = {int(r["id"]): (float(r["grade_numeric"]) if r["grade_numeric"] is not None else None) for r in rows}
+        for cid, comps in by_cid.items():
+            g0 = grade_by_cid.get(int(cid))
+            if g0 is None:
+                continue
+            close_sold = []
+            close_active = []
+            for c in comps:
+                try:
+                    g = float(c["grade_numeric"])
+                    p = float(c["price"])
+                except Exception:
+                    continue
+                if abs(g - g0) > 0.5:
+                    continue
+                if c["listing_type"] == "sold":
+                    close_sold.append(p)
+                elif c["listing_type"] == "active":
+                    close_active.append(p)
+
+            close_sold_t = _trim_iqr(close_sold)
+            close_active_t = _trim_iqr(close_active)
+            close_stats[int(cid)] = {
+                "close_sold_n": len(close_sold_t),
+                "close_active_n": len(close_active_t),
+                "close_sold_med": _median(close_sold_t),
+                "close_active_med": _median(close_active_t),
+                "close_active_p75": _quantile(close_active_t, 0.75),
+            }
 
     conn.close()
 
@@ -930,6 +1005,36 @@ def decision_queue(
         trend_label, trend_pct = trend_map.get(d.get("id"), ("insufficient", None))
         d["trend"] = trend_label
         d["trend_pct"] = trend_pct
+
+        cs = close_stats.get(int(d.get("id") or 0), {})
+        d.update(cs)
+        market = d.get("market_price")
+        sold_med = d.get("close_sold_med")
+        active_med = d.get("close_active_med")
+        sold_n = int(d.get("close_sold_n") or 0)
+        active_n = int(d.get("close_active_n") or 0)
+
+        target_v2 = None
+        if market is not None and (sold_med is not None or active_med is not None):
+            ws = 0.55 * min(1.0, sold_n / 10.0) if sold_med is not None else 0.0
+            wa = 0.35 * min(1.0, active_n / 10.0) if active_med is not None else 0.0
+            wm = max(0.0, 1.0 - ws - wa)
+            blended = wm * float(market) + ws * float(sold_med or 0) + wa * float(active_med or 0)
+
+            old_mult = dynamic_ask_multiplier(d)
+            ask_mult_v2 = max(1.01, min(1.10, 1.0 + (old_mult - 1.0) * 0.45))
+            target_v2 = round(blended * ask_mult_v2, 2)
+
+            cap_p75 = d.get("close_active_p75")
+            if cap_p75 is not None and active_n >= 8:
+                target_v2 = min(target_v2, round(float(cap_p75) * 1.05, 2))
+
+            floor = d.get("floor_price")
+            if floor is not None:
+                target_v2 = max(target_v2, float(floor))
+
+        d["target_price_v2"] = round(float(target_v2), 2) if target_v2 is not None else None
+
         pics = photo_candidates(d.get("title"), d.get("issue"), d.get("marvel_id"))
         d["thumb_url"] = pick_cover_photo(pics) if pics else None
         d["importance_text"] = issue_importance_text(d.get("title"), d.get("issue"), d.get("marvel_id"))
@@ -3468,6 +3573,7 @@ def dashboard():
             <option value='slab_lift_pct'>lift_pct</option>
             <option value='anchor_price'>anchor</option>
             <option value='target_price'>target</option>
+            <option value='target_price_v2'>target_v2</option>
             <option value='floor_price'>floor</option>
             <option value='trend_pct'>trend_pct</option>
           </select>
@@ -3508,8 +3614,8 @@ def dashboard():
       </div>
       <div id='table-wrap' class='table-wrap'>
       <table>
-        <thead><tr><th>Photo</th><th>Title <a class='sort' href="#" onclick="setSort('title','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('title','desc');return false;">▼</a></th><th>Issue <a class='sort' href="#" onclick="setSort('issue','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('issue','desc');return false;">▼</a></th><th>Evidence</th><th>Listing</th><th>Ebay</th><th>Listed?</th><th>Class <a class='sort' href="#" onclick="setSort('grade_class','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('grade_class','desc');return false;">▼</a></th><th>Grade <a class='sort' href="#" onclick="setSort('grade_numeric','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('grade_numeric','desc');return false;">▼</a></th><th>Universal FMV <a class='sort' href="#" onclick="setSort('universal_market_price','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('universal_market_price','desc');return false;">▼</a></th><th>Qualified FMV <a class='sort' href="#" onclick="setSort('qualified_market_price','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('qualified_market_price','desc');return false;">▼</a></th><th>Market <a class='sort' href="#" onclick="setSort('market_price','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('market_price','desc');return false;">▼</a></th><th>Ask <a class='sort' href="#" onclick="setSort('target_price','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('target_price','desc');return false;">▼</a></th><th>Net Raw <a class='sort' href="#" onclick="setSort('net_raw','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('net_raw','desc');return false;">▼</a></th><th>Net Slabbed <a class='sort' href="#" onclick="setSort('net_slabbed','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('net_slabbed','desc');return false;">▼</a></th><th>Slab Lift <a class='sort' href="#" onclick="setSort('slab_lift','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('slab_lift','desc');return false;">▼</a></th><th>Lift % <a class='sort' href="#" onclick="setSort('slab_lift_pct','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('slab_lift_pct','desc');return false;">▼</a></th><th>Trend <a class='sort' href="#" onclick="setSort('trend_pct','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('trend_pct','desc');return false;">▼</a></th><th>Anchor</th><th>Floor</th><th>Qualified</th><th>Action</th></tr></thead>
-        <tbody id='rows'><tr><td colspan='23'>Loading...</td></tr></tbody>
+        <thead><tr><th>Photo</th><th>Title <a class='sort' href="#" onclick="setSort('title','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('title','desc');return false;">▼</a></th><th>Issue <a class='sort' href="#" onclick="setSort('issue','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('issue','desc');return false;">▼</a></th><th>Evidence</th><th>Listing</th><th>Ebay</th><th>Listed?</th><th>Class <a class='sort' href="#" onclick="setSort('grade_class','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('grade_class','desc');return false;">▼</a></th><th>Grade <a class='sort' href="#" onclick="setSort('grade_numeric','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('grade_numeric','desc');return false;">▼</a></th><th>Universal FMV <a class='sort' href="#" onclick="setSort('universal_market_price','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('universal_market_price','desc');return false;">▼</a></th><th>Qualified FMV <a class='sort' href="#" onclick="setSort('qualified_market_price','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('qualified_market_price','desc');return false;">▼</a></th><th>Market <a class='sort' href="#" onclick="setSort('market_price','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('market_price','desc');return false;">▼</a></th><th>Ask <a class='sort' href="#" onclick="setSort('target_price','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('target_price','desc');return false;">▼</a></th><th>Ask v2 <a class='sort' href="#" onclick="setSort('target_price_v2','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('target_price_v2','desc');return false;">▼</a></th><th>Net Raw <a class='sort' href="#" onclick="setSort('net_raw','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('net_raw','desc');return false;">▼</a></th><th>Net Slabbed <a class='sort' href="#" onclick="setSort('net_slabbed','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('net_slabbed','desc');return false;">▼</a></th><th>Slab Lift <a class='sort' href="#" onclick="setSort('slab_lift','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('slab_lift','desc');return false;">▼</a></th><th>Lift % <a class='sort' href="#" onclick="setSort('slab_lift_pct','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('slab_lift_pct','desc');return false;">▼</a></th><th>Trend <a class='sort' href="#" onclick="setSort('trend_pct','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('trend_pct','desc');return false;">▼</a></th><th>Anchor</th><th>Floor</th><th>Qualified</th><th>Action</th></tr></thead>
+        <tbody id='rows'><tr><td colspan='24'>Loading...</td></tr></tbody>
       </table>
       </div>
       <div class='scroll-controls' style='position:static; margin-top:8px;'>
@@ -3844,7 +3950,7 @@ def dashboard():
           let data = await res.json();
           if (!Array.isArray(data)) {{
             const body = document.getElementById('rows');
-            body.innerHTML = `<tr><td colspan='23'>API error: ${{JSON.stringify(data)}}</td></tr>`;
+            body.innerHTML = `<tr><td colspan='24'>API error: ${{JSON.stringify(data)}}</td></tr>`;
             return;
           }}
           lastLoadedData = data.slice();
@@ -3856,7 +3962,7 @@ def dashboard():
           if (summary) summary.textContent = `Selection FMV total: $${{totalFmv.toFixed(2)}} · ${{data.length}} book${{data.length===1?'':'s'}}`;
           const body = document.getElementById('rows');
           if (!data.length) {{
-            body.innerHTML = "<tr><td colspan='23'>No rows</td></tr>";
+            body.innerHTML = "<tr><td colspan='24'>No rows</td></tr>";
             return;
           }}
           body.innerHTML = data.map(r => `
@@ -3874,6 +3980,7 @@ def dashboard():
               <td>${{(r.qualified_flag && r.qualified_market_price!=null)?('$'+Number(r.qualified_market_price).toFixed(2)):''}}</td>
               <td>${{r.market_price!=null?('$'+Number(r.market_price).toFixed(2)):''}}</td>
               <td><b>${{r.target_price!=null?('$'+Number(r.target_price).toFixed(2)):''}}</b></td>
+              <td><b>${{r.target_price_v2!=null?('$'+Number(r.target_price_v2).toFixed(2)):''}}</b></td>
               <td>${{r.net_raw!=null?('$'+Number(r.net_raw).toFixed(2)):''}}</td>
               <td>${{r.net_slabbed!=null?('$'+Number(r.net_slabbed).toFixed(2)):''}}</td>
               <td>${{r.slab_lift!=null?('$'+Number(r.slab_lift).toFixed(2)):''}}</td>
