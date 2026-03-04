@@ -1670,6 +1670,55 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
     if close_grade_fmv is not None and base_market is not None:
         weighted_market = (1.0 - w_close) * float(base_market) + w_close * float(close_grade_fmv)
 
+    # FMV v2 / Ask v2 preview on Evidence page (same blend idea as dashboard).
+    g0 = float(c.get("grade_numeric")) if c.get("grade_numeric") is not None else None
+    close_sold_all = []
+    close_active_all = []
+    if g0 is not None:
+        for e in sold_evidence:
+            try:
+                g = float(e.get("grade_numeric")) if e.get("grade_numeric") is not None else None
+                p = float(e.get("price")) if e.get("price") is not None else None
+            except Exception:
+                continue
+            if g is None or p is None or abs(g - g0) > 0.5:
+                continue
+            close_sold_all.append(p)
+        for e in active_evidence:
+            try:
+                g = float(e.get("grade_numeric")) if e.get("grade_numeric") is not None else None
+                p = float(e.get("price")) if e.get("price") is not None else None
+            except Exception:
+                continue
+            if g is None or p is None or abs(g - g0) > 0.5:
+                continue
+            close_active_all.append(p)
+
+    close_sold_t = _trim_iqr(close_sold_all)
+    close_active_t = _trim_iqr(close_active_all)
+    sold_n = len(close_sold_t)
+    active_n = len(close_active_t)
+    sold_med = _median(close_sold_t)
+    active_med = _median(close_active_t)
+    active_p75 = _quantile(close_active_t, 0.75)
+
+    market_v2 = None
+    target_v2 = None
+    if base_market is not None and (sold_med is not None or active_med is not None):
+        ws_fmv = 0.75 * min(1.0, sold_n / 10.0) if sold_med is not None else 0.0
+        wa_fmv = 0.15 * min(1.0, active_n / 10.0) if active_med is not None else 0.0
+        wm_fmv = max(0.0, 1.0 - ws_fmv - wa_fmv)
+        market_v2 = round(wm_fmv * float(base_market) + ws_fmv * float(sold_med or 0) + wa_fmv * float(active_med or 0), 2)
+
+        old_mult = dynamic_ask_multiplier({**c, **priced})
+        ask_mult_v2 = max(1.03, min(1.10, 1.0 + (old_mult - 1.0) * 0.45))
+        target_v2 = round(float(market_v2) * ask_mult_v2, 2)
+        if active_p75 is not None and active_n >= 8:
+            target_v2 = min(target_v2, round(float(active_p75) * 1.05, 2))
+        target_v2 = max(target_v2, round(float(market_v2) * 1.02, 2))
+        if priced.get("floor_price") is not None:
+            target_v2 = max(target_v2, float(priced.get("floor_price")))
+
     conn2 = get_conn()
     ensure_manual_stage_table(conn2)
     staged = conn2.execute(
@@ -1739,7 +1788,9 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         <div class='pill'><b>Universal FMV:</b> {fmt_money(c.get('universal_market_price'))}</div>
         <div class='pill'><b>Qualified FMV:</b> {fmt_money(c.get('qualified_market_price'))}</div>
         <div class='pill'><b>Applied FMV:</b> {fmt_money(c.get('market_price'))}</div>
+        <div class='pill'><b>FMV v2 (preview):</b> {fmt_money(market_v2)}</div>
         <div class='pill'><b>Suggested eBay Ask:</b> {fmt_money(priced.get('target_price'))}</div>
+        <div class='pill'><b>Ask v2 (preview):</b> {fmt_money(target_v2)}</div>
         <div class='pill'><b>Min Accept (floor):</b> {fmt_money(priced.get('floor_price'))}</div>
         <div class='pill'><b>Active Ask Anchor:</b> {fmt_money(c.get('active_anchor_price'))}</div>
         <div class='pill'><b>Sold rows:</b> {payload.get('sold_count', 0)}</div><div class='pill'><b>Active rows:</b> {payload.get('active_count', 0)}</div>
@@ -1753,6 +1804,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         blend weight = <b>{round(w_close*100)}%</b>
         {f"→ weighted FMV <b>{fmt_money(weighted_market)}</b>" if weighted_market is not None else ""}.
         <div class='muted'>Rule: at 10+ close-grade recent comps, this class effectively determines FMV.</div>
+        <div class='muted'>v2 preview uses close-grade sold n={sold_n}, active n={active_n}, trimmed medians sold={fmt_money(sold_med)}, active={fmt_money(active_med)}.</div>
       </div>
 
       <details style='margin:8px 0 12px; border:1px solid #ddd; border-radius:8px; background:#fff; padding:8px 10px;'>
