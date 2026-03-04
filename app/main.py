@@ -1359,6 +1359,87 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         </div>
         """
 
+    def render_recent_close_grade_offers_chart(points, this_grade, title, table_name, self_ask=None, self_tip=""):
+        if this_grade is None:
+            return f"<div class='muted'>{title}: no target grade.</div>"
+
+        today = datetime.now().date()
+        close = []
+        for p in points:
+            g = p.get("grade_numeric")
+            px = p.get("price")
+            ds = p.get("sold_date")
+            if g is None or px is None or not ds:
+                continue
+            try:
+                gf = float(g)
+                pf = float(px)
+            except Exception:
+                continue
+            if abs(gf - float(this_grade)) > 0.5:
+                continue
+            d = _parse_iso_date(ds)
+            if not d:
+                continue
+            if (today - d).days > 730:
+                continue
+            close.append({"date": d, "price": pf, "comp_id": p.get("comp_id"), "title": p.get("title") or ""})
+
+        if len(close) < 1:
+            return f"<div class='muted'>{title}: no recent active offers within ±0.5 grade.</div>"
+
+        close.sort(key=lambda x: x["date"])
+        w, h, pad = 520, 220, 28
+        d0, d1 = close[0]["date"], close[-1]["date"]
+        y0, y1 = min(x["price"] for x in close), max(x["price"] for x in close)
+        if y0 == y1:
+            y0 = max(0, y0 - 1)
+            y1 = y1 + 1
+
+        span_days = max(1, (d1 - d0).days)
+
+        def sx(d):
+            return pad + ((d - d0).days * ((w - 2 * pad) / span_days))
+
+        def sy(y):
+            return h - pad - (y - y0) * ((h - 2 * pad) / max(1e-9, (y1 - y0)))
+
+        circles = ""
+        for p in close:
+            tt = escape(f"{p['date'].isoformat()} • ${p['price']:.2f} • {p['title'][:120]}")
+            circles += (
+                f"<circle class='chart-dot' data-table='{table_name}' data-comp-id='{p['comp_id']}' data-tip='{tt}' "
+                f"cx='{sx(p['date']):.1f}' cy='{sy(p['price']):.1f}' r='5.5' fill='#b45309' opacity='0.9' style='cursor:pointer;'><title>{tt}</title></circle>"
+            )
+
+        pts = " ".join([f"{sx(p['date']):.1f},{sy(p['price']):.1f}" for p in close])
+
+        self_dot = ""
+        dot_y = self_ask if self_ask is not None else _median([p["price"] for p in close])
+        if dot_y is not None:
+            tt = escape(self_tip or f"Your comic • Ask {fmt_money(dot_y)}")
+            self_dot = (
+                f"<circle class='chart-self-dot' data-tip='{tt}' cx='{sx(d1):.1f}' cy='{sy(float(dot_y)):.1f}' "
+                f"r='6' fill='#111' style='cursor:pointer;'><title>{tt}</title></circle>"
+            )
+
+        return f"""
+        <div class='chart-card'>
+          <div style='font-weight:600; margin-bottom:4px;'>{title}</div>
+          <svg viewBox='0 0 {w} {h}' width='100%' height='220'>
+            <rect x='0' y='0' width='{w}' height='{h}' fill='#fff'/>
+            <line x1='{pad}' y1='{h-pad}' x2='{w-pad}' y2='{h-pad}' stroke='#bbb'/>
+            <line x1='{pad}' y1='{pad}' x2='{pad}' y2='{h-pad}' stroke='#bbb'/>
+            <polyline fill='none' stroke='#b45309' stroke-width='2' points='{pts}' opacity='0.8'/>
+            {circles}
+            {self_dot}
+            <text x='{w/2:.0f}' y='{h-4}' font-size='11' text-anchor='middle' fill='#555'>Listing created date</text>
+            <text x='10' y='{h/2:.0f}' font-size='11' fill='#555' transform='rotate(-90 10,{h/2:.0f})' text-anchor='middle'>Price</text>
+          </svg>
+          <div class='muted'>Orange series = recent active offers within ±0.5 grade of your copy.</div>
+        </div>
+        """
+
     sold_rows_html = ""
     for e in sold_evidence:
         total = (e.get("price") or 0) + (e.get("shipping") or 0)
@@ -1429,6 +1510,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
     sold_chart = render_chart(sold_evidence, c.get("grade_numeric"), c.get("market_price"), "#1d4ed8", "Sold comps curve", "sold", self_tip=self_tip_fmv)
     active_chart = render_chart(active_evidence, c.get("grade_numeric"), c.get("active_anchor_price"), "#b45309", "Active/offer curve", "active", self_tip=self_tip_ask)
     close_grade_chart = render_recent_close_grade_chart(sold_evidence, c.get("grade_numeric"), "Recent close-grade sold timeline (±0.5)", "sold", self_fmv=c.get("market_price"), self_tip=self_tip_fmv)
+    close_offer_chart = render_recent_close_grade_offers_chart(active_evidence, c.get("grade_numeric"), "Recent close-grade offer timeline (±0.5)", "active", self_ask=priced.get("target_price"), self_tip=self_tip_ask)
 
     today = datetime.now().date()
     close_prices = []
@@ -1675,7 +1757,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
 
       <div class='muted' style='margin-bottom:6px;'>All photos found for this comic:</div>
       <div class='photos'>{''.join([f'<a href=\"{escape(u)}\" target=\"_blank\"><img src=\"{escape(u)}\" loading=\"lazy\"></a>' for u in photos]) if photos else '<span class=\"muted\">No local photos matched yet.</span>'}</div>
-      <div class='charts'>{sold_chart}{active_chart}{close_grade_chart}</div>
+      <div class='charts'>{sold_chart}{active_chart}{close_grade_chart}{close_offer_chart}</div>
       <div id='dot-tip' class='dot-tip' aria-hidden='true'></div>
       <h3>eBay Sold Evidence</h3>
       <div style='margin:8px 0; display:flex; gap:8px; align-items:center; flex-wrap:wrap;'>
