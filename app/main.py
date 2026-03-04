@@ -1237,7 +1237,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
                     tt = escape(f"Your comic • Grade {float(this_grade):.1f} • FMV {fmt_money(this_price)}")
                 this_dot = (
                     f"<circle class='chart-self-dot' data-tip='{tt}' cx='{sx(float(this_grade)):.1f}' cy='{sy(float(dot_price)):.1f}' "
-                    f"r='6' fill='#111' style='cursor:pointer;'><title>{tt}</title></circle>"
+                    f"r='6' fill='#111' style='cursor:pointer;'></circle>"
                 )
 
         return f"""
@@ -1328,7 +1328,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             tt = escape(f"{p['date'].isoformat()} • ${p['price']:.2f} • {p['title'][:120]}")
             circles += (
                 f"<circle class='chart-dot' data-table='{table_name}' data-comp-id='{p['comp_id']}' data-tip='{tt}' "
-                f"cx='{cx:.1f}' cy='{cy:.1f}' r='5.5' fill='#7c3aed' opacity='0.9' style='cursor:pointer;'><title>{tt}</title></circle>"
+                f"cx='{cx:.1f}' cy='{cy:.1f}' r='5.5' fill='#7c3aed' opacity='0.9' style='cursor:pointer;'></circle>"
             )
 
         pts = " ".join([f"{sx(p['date']):.1f},{sy(p['price']):.1f}" for p in close])
@@ -1339,7 +1339,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             tt = escape(self_tip or f"Your comic • FMV {fmt_money(dot_y)}")
             self_dot = (
                 f"<circle class='chart-self-dot' data-tip='{tt}' cx='{sx(d1):.1f}' cy='{sy(float(dot_y)):.1f}' "
-                f"r='6' fill='#111' style='cursor:pointer;'><title>{tt}</title></circle>"
+                f"r='6' fill='#111' style='cursor:pointer;'></circle>"
             )
 
         return f"""
@@ -1409,7 +1409,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             tt = escape(f"{p['date'].isoformat()} • ${p['price']:.2f} • {p['title'][:120]}")
             circles += (
                 f"<circle class='chart-dot' data-table='{table_name}' data-comp-id='{p['comp_id']}' data-tip='{tt}' "
-                f"cx='{sx(p['date']):.1f}' cy='{sy(p['price']):.1f}' r='5.5' fill='#b45309' opacity='0.9' style='cursor:pointer;'><title>{tt}</title></circle>"
+                f"cx='{sx(p['date']):.1f}' cy='{sy(p['price']):.1f}' r='5.5' fill='#b45309' opacity='0.9' style='cursor:pointer;'></circle>"
             )
 
         pts = " ".join([f"{sx(p['date']):.1f},{sy(p['price']):.1f}" for p in close])
@@ -1420,7 +1420,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             tt = escape(self_tip or f"Your comic • Ask {fmt_money(dot_y)}")
             self_dot = (
                 f"<circle class='chart-self-dot' data-tip='{tt}' cx='{sx(d1):.1f}' cy='{sy(float(dot_y)):.1f}' "
-                f"r='6' fill='#111' style='cursor:pointer;'><title>{tt}</title></circle>"
+                f"r='6' fill='#111' style='cursor:pointer;'></circle>"
             )
 
         return f"""
