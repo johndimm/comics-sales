@@ -914,6 +914,8 @@ def decision_queue(
         selected_classes = {x.strip() for x in grade_classes.split(",") if x.strip()}
 
     offer_idx = _api_offer_index()
+    offer_ids = [oid for oid in offer_idx.values() if oid]
+    published_ids = _published_offer_ids(offer_ids)
 
     out = []
     for row in rows:
@@ -933,7 +935,7 @@ def decision_queue(
         d["importance_text"] = issue_importance_text(d.get("title"), d.get("issue"), d.get("marvel_id"))
         key = ((d.get("title") or "").strip().lower(), _parse_issue_num(d.get("issue")))
         d["api_offer_id"] = offer_idx.get(key)
-        d["ebay_listed"] = "yes" if d.get("api_offer_id") else "no"
+        d["ebay_listed"] = "yes" if (d.get("api_offer_id") and d.get("api_offer_id") in published_ids) else "no"
         out.append(d)
 
     priority = {
@@ -2092,6 +2094,77 @@ def _api_offer_index():
         if t and issue_num and oid:
             out[(t, issue_num)] = str(oid)
     return out
+
+
+def _published_offer_ids(offer_ids: list[str], ttl_minutes: int = 30) -> set[str]:
+    """Return offerIds currently published on eBay, with local cache to avoid repeated API calls."""
+    ids = [str(x) for x in (offer_ids or []) if x]
+    if not ids:
+        return set()
+
+    cache_path = Path(__file__).resolve().parent.parent / "data" / "api_offer_status_cache.json"
+    cache = {"offers": {}}
+    now = datetime.now(timezone.utc)
+
+    try:
+        if cache_path.exists():
+            cache = json.loads(cache_path.read_text(encoding="utf-8"))
+            if not isinstance(cache, dict):
+                cache = {"offers": {}}
+    except Exception:
+        cache = {"offers": {}}
+
+    offers = cache.get("offers") if isinstance(cache.get("offers"), dict) else {}
+    stale = []
+    fresh_published = set()
+
+    for oid in ids:
+        rec = offers.get(oid)
+        if not isinstance(rec, dict):
+            stale.append(oid)
+            continue
+        ts = rec.get("fetched_at")
+        status = str(rec.get("status") or "")
+        try:
+            dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+            age_min = (now - dt).total_seconds() / 60.0
+        except Exception:
+            age_min = 10**9
+        if age_min > ttl_minutes:
+            stale.append(oid)
+            continue
+        if status.upper() == "PUBLISHED":
+            fresh_published.add(oid)
+
+    if stale:
+        try:
+            token = _ebay_refresh_token()
+            H = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+            for oid in stale:
+                status = "unknown"
+                try:
+                    ro = requests.get(f"{_ebay_api_base()}/sell/inventory/v1/offer/{oid}", headers=H, timeout=12)
+                    if ro.status_code == 200:
+                        status = str((ro.json() or {}).get("status") or "unknown")
+                    elif ro.status_code == 404:
+                        status = "not_found"
+                    else:
+                        status = f"http_{ro.status_code}"
+                except Exception:
+                    status = "error"
+                offers[oid] = {"status": status, "fetched_at": now.isoformat().replace("+00:00", "Z")}
+                if status.upper() == "PUBLISHED":
+                    fresh_published.add(oid)
+
+            cache["offers"] = offers
+            try:
+                cache_path.write_text(json.dumps(cache, indent=2), encoding="utf-8")
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    return fresh_published
 
 
 def _desc_html_to_text(s: str):
