@@ -70,7 +70,11 @@ def run(start: int, count: int, limit: int, min_score: float, include_active: bo
                         continue
                     if likely_modern_high_grade_noise(t['year'], parsed, price):
                         continue
-                    sold_date = item.get('itemEndDate') if listing_type == 'sold' else None
+                    if listing_type == 'sold':
+                        sold_date = item.get('itemEndDate')
+                    else:
+                        # For active listings, use listing creation date as timeline date.
+                        sold_date = item.get('itemCreationDate') or item.get('itemOriginDate')
                     if sold_date:
                         try:
                             sold_date = datetime.fromisoformat(sold_date.replace('Z', '+00:00')).date().isoformat()

@@ -617,12 +617,18 @@ def upsert_api_comps(
                     except Exception:
                         shipping = 0.0
 
-            sold_date = item.get("itemEndDate") if listing_type == "sold" else None
+            if listing_type == "sold":
+                sold_date = item.get("itemEndDate")
+            else:
+                # For active listings, use listing creation date as timeline date.
+                sold_date = item.get("itemCreationDate") or item.get("itemOriginDate")
+
             if sold_date:
                 try:
                     sold_date = datetime.fromisoformat(sold_date.replace("Z", "+00:00")).date().isoformat()
                 except Exception:
                     sold_date = None
+
             # Do NOT fabricate sold dates. Keep unknown sold dates as NULL.
             if listing_type == "sold" and not sold_date:
                 sold_date = None
