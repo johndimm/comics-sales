@@ -70,6 +70,18 @@ python scripts/fetch_ebay_comps.py --api --limit 50 --max-targets 25 --min-score
 python scripts/price_suggestions.py
 ```
 
+Optional: use legacy Finding API completed listings (end-time based sold-date proxy):
+
+```bash
+python scripts/fetch_ebay_comps.py --api --api-source finding --limit 50 --max-targets 25 --min-score 0.45
+python scripts/price_suggestions.py
+```
+
+Notes on sold-date precision with `--api-source finding`:
+- Auctions: `listingInfo.endTime` is usually close to actual sale time (high precision).
+- Fixed-price: `endTime` is lower precision (item may have sold earlier than end time).
+- Precision metadata is stored in each comp row's `raw_payload` (`sold_date_source`, `sold_date_precision`).
+
 What this does:
 - searches sold listings per comic
 - parses grade/slab signals from listing titles (e.g., CGC/CBCS/9.8/raw/signed)

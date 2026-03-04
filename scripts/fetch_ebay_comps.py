@@ -7,6 +7,8 @@ A) CSV import (existing/manual)
 
 B) API fetch + similarity scoring (new)
    python scripts/fetch_ebay_comps.py --api --limit 50 --max-targets 25
+   # optional legacy sold-date source
+   python scripts/fetch_ebay_comps.py --api --api-source finding --limit 50 --max-targets 25
 
 Requires in .env for API mode:
   EBAY_CLIENT_ID
@@ -429,7 +431,7 @@ def api_base() -> str:
     return "https://api.ebay.com" if ebay_env == "production" else "https://api.sandbox.ebay.com"
 
 
-def fetch_items(token: str, query: str, limit: int = 50, sold_only: bool = True):
+def fetch_items_browse(token: str, query: str, limit: int = 50, sold_only: bool = True):
     url = f"{api_base()}/buy/browse/v1/item_summary/search"
     headers = {
         "Authorization": f"Bearer {token}",
@@ -447,6 +449,87 @@ def fetch_items(token: str, query: str, limit: int = 50, sold_only: bool = True)
         raise RuntimeError(f"Browse API failed ({resp.status_code}): {resp.text[:500]}")
     payload = resp.json()
     return payload.get("itemSummaries", [])
+
+
+def fetch_items_finding_completed(query: str, limit: int = 50):
+    """Legacy eBay Finding API: findCompletedItems.
+
+    Notes:
+    - Returns listingInfo.endTime which is a good proxy for sold time on auctions.
+    - For fixed-price listings, endTime is lower precision (item may have sold before end time).
+    """
+    load_dotenv()
+    app_id = os.getenv("EBAY_CLIENT_ID", "").strip()
+    if not app_id:
+        raise RuntimeError("Missing EBAY_CLIENT_ID in .env (used as SECURITY-APPNAME for Finding API)")
+
+    url = "https://svcs.ebay.com/services/search/FindingService/v1"
+    params = {
+        "OPERATION-NAME": "findCompletedItems",
+        "SERVICE-VERSION": "1.13.0",
+        "SECURITY-APPNAME": app_id,
+        "RESPONSE-DATA-FORMAT": "JSON",
+        "REST-PAYLOAD": "true",
+        "GLOBAL-ID": "EBAY-US",
+        "keywords": query,
+        "paginationInput.entriesPerPage": max(1, min(100, int(limit))),
+        "itemFilter(0).name": "SoldItemsOnly",
+        "itemFilter(0).value": "true",
+    }
+
+    resp = requests.get(url, params=params, timeout=30)
+    if resp.status_code != 200:
+        raise RuntimeError(f"Finding API failed ({resp.status_code}): {resp.text[:500]}")
+
+    payload = resp.json()
+    try:
+        root = payload["findCompletedItemsResponse"][0]
+        ack = (root.get("ack") or [""])[0]
+        if ack and ack.lower() != "success":
+            msg = ""
+            errs = root.get("errorMessage") or []
+            if errs and isinstance(errs, list):
+                err = errs[0] or {}
+                msg = str(((err.get("error") or [{}])[0] or {}).get("message") or "")
+            raise RuntimeError(f"Finding API ack={ack}. {msg}".strip())
+        items = ((root.get("searchResult") or [{}])[0] or {}).get("item") or []
+    except Exception as e:
+        raise RuntimeError(f"Unexpected Finding API payload shape: {e}")
+
+    out = []
+    for it in items:
+        title = (it.get("title") or [""])[0]
+        item_url = (it.get("viewItemURL") or [None])[0]
+        listing_info = (it.get("listingInfo") or [{}])[0] or {}
+        selling_status = (it.get("sellingStatus") or [{}])[0] or {}
+        shipping_info = (it.get("shippingInfo") or [{}])[0] or {}
+        seller_info = (it.get("sellerInfo") or [{}])[0] or {}
+
+        price_value = None
+        current_price = (selling_status.get("currentPrice") or [{}])[0] or {}
+        if "__value__" in current_price:
+            price_value = current_price.get("__value__")
+
+        shipping_value = None
+        ship_cost = (shipping_info.get("shippingServiceCost") or [{}])[0] or {}
+        if "__value__" in ship_cost:
+            shipping_value = ship_cost.get("__value__")
+
+        out.append(
+            {
+                "title": title,
+                "itemWebUrl": item_url,
+                "itemEndDate": (listing_info.get("endTime") or [None])[0],
+                "listingTypeRaw": (listing_info.get("listingType") or [None])[0],
+                "price": {"value": price_value},
+                "shippingOptions": [{"shippingCost": {"value": shipping_value}}] if shipping_value is not None else [],
+                "sellerUsername": (seller_info.get("sellerUserName") or [None])[0],
+                "image": {"imageUrl": (it.get("galleryURL") or [None])[0]},
+                "_source_api": "finding",
+            }
+        )
+
+    return out
 
 
 def get_own_seller_markers() -> set[str]:
@@ -547,8 +630,13 @@ def upsert_api_comps(
     active_photo_override: bool = False,
     photo_hash_threshold: int = 16,
     comic_id: Optional[int] = None,
+    api_source: str = "browse",
 ):
-    token = get_oauth_token()
+    api_source = (api_source or "browse").strip().lower()
+    if api_source not in {"browse", "finding"}:
+        raise RuntimeError("api_source must be one of: browse, finding")
+
+    token = get_oauth_token() if api_source == "browse" else None
     own_markers = get_own_seller_markers()
     targets = get_targets(max_targets, comic_id=comic_id)
 
@@ -640,6 +728,15 @@ def upsert_api_comps(
             raw["target_grade_numeric"] = t["grade_numeric"]
             raw["match_score"] = score
 
+            # Sold-date provenance/precision note for downstream pricing interpretation.
+            if listing_type == "sold" and (item.get("_source_api") == "finding" or api_source == "finding"):
+                raw["sold_date_source"] = "listingInfo.endTime"
+                lt = (item.get("listingTypeRaw") or "").strip().lower()
+                if "auction" in lt:
+                    raw["sold_date_precision"] = "high"
+                else:
+                    raw["sold_date_precision"] = "low"
+
             cur.execute(
                 """
                 INSERT OR IGNORE INTO market_comps
@@ -670,7 +767,10 @@ def upsert_api_comps(
 
         for q in queries:
             try:
-                sold_items = fetch_items(token, q, limit=limit, sold_only=True)
+                if api_source == "finding":
+                    sold_items = fetch_items_finding_completed(q, limit=limit)
+                else:
+                    sold_items = fetch_items_browse(token, q, limit=limit, sold_only=True)
             except Exception as e:
                 print(f"WARN {t['title']} #{t['issue']} query='{q}': {e}")
                 continue
@@ -678,9 +778,9 @@ def upsert_api_comps(
             for item in sold_items:
                 store_item(item, "sold", q)
 
-            if include_active:
+            if include_active and api_source == "browse":
                 try:
-                    active_items = fetch_items(token, q, limit=limit, sold_only=False)
+                    active_items = fetch_items_browse(token, q, limit=limit, sold_only=False)
                 except Exception:
                     active_items = []
                 for item in active_items:
@@ -703,6 +803,7 @@ def main():
     ap.add_argument("--max-targets", type=int, default=None, help="Cap number of inventory comics to process")
     ap.add_argument("--comic-id", type=int, default=None, help="Process only one comic id")
     ap.add_argument("--min-score", type=float, default=0.45, help="Minimum similarity score to keep a comp")
+    ap.add_argument("--api-source", choices=["browse", "finding"], default="browse", help="eBay source API for sold comps")
     args = ap.parse_args()
 
     if args.csv:
@@ -710,6 +811,8 @@ def main():
         return
 
     if args.api:
+        if args.api_source == "finding" and args.include_active:
+            print("WARN --include-active is ignored when --api-source finding (findCompletedItems returns ended listings)")
         upsert_api_comps(
             limit=args.limit,
             max_targets=args.max_targets,
@@ -718,6 +821,7 @@ def main():
             active_photo_override=args.active_photo_override,
             photo_hash_threshold=args.photo_hash_threshold,
             comic_id=args.comic_id,
+            api_source=args.api_source,
         )
         return
 
