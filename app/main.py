@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 import os
 import base64
 import requests
-from datetime import datetime
+from datetime import datetime, timezone
 from urllib.parse import quote, unquote
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
