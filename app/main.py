@@ -1381,12 +1381,10 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             d = _parse_iso_date(ds)
             if not d:
                 continue
-            if (today - d).days > 730:
-                continue
             close.append({"date": d, "price": pf, "comp_id": p.get("comp_id"), "title": p.get("title") or ""})
 
         if len(close) < 1:
-            return f"<div class='muted'>{title}: no recent active offers within ±0.5 grade.</div>"
+            return f"<div class='muted'>{title}: no active offers within ±0.5 grade.</div>"
 
         close.sort(key=lambda x: x["date"])
         w, h, pad = 520, 220, 28
@@ -1436,7 +1434,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             <text x='{w/2:.0f}' y='{h-4}' font-size='11' text-anchor='middle' fill='#555'>Listing created date</text>
             <text x='10' y='{h/2:.0f}' font-size='11' fill='#555' transform='rotate(-90 10,{h/2:.0f})' text-anchor='middle'>Price</text>
           </svg>
-          <div class='muted'>Orange series = recent active offers within ±0.5 grade of your copy.</div>
+          <div class='muted'>Orange series = active offers within ±0.5 grade of your copy (all dated rows).</div>
         </div>
         """
 
