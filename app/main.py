@@ -1025,7 +1025,7 @@ def decision_queue(
             market_v2 = round(blended_fmv, 2)
 
             old_mult = dynamic_ask_multiplier(d)
-            ask_mult_v2 = max(1.03, min(1.10, 1.0 + (old_mult - 1.0) * 0.45))
+            ask_mult_v2 = max(1.10, min(1.18, 1.0 + (old_mult - 1.0) * 0.75))
             target_v2 = round(float(market_v2) * ask_mult_v2, 2)
 
             cap_p75 = d.get("close_active_p75")
@@ -1711,7 +1711,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         market_v2 = round(wm_fmv * float(base_market) + ws_fmv * float(sold_med or 0) + wa_fmv * float(active_med or 0), 2)
 
         old_mult = dynamic_ask_multiplier({**c, **priced})
-        ask_mult_v2 = max(1.03, min(1.10, 1.0 + (old_mult - 1.0) * 0.45))
+        ask_mult_v2 = max(1.10, min(1.18, 1.0 + (old_mult - 1.0) * 0.75))
         target_v2 = round(float(market_v2) * ask_mult_v2, 2)
         if active_p75 is not None and active_n >= 8:
             target_v2 = min(target_v2, round(float(active_p75) * 1.05, 2))
