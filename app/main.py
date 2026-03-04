@@ -1720,6 +1720,23 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         floor_v2 = round(float(market_v2) * (0.92 if conf == "high" else 0.88), 2)
         target_v2 = max(target_v2, floor_v2)
 
+    # Rebuild chart overlays using v2 values when available.
+    fmv_for_chart = market_v2 if market_v2 is not None else c.get("market_price")
+    ask_for_chart = target_v2 if target_v2 is not None else priced.get("target_price")
+    fmv_txt_chart = fmt_money(fmv_for_chart)
+    ask_txt_chart = fmt_money(ask_for_chart)
+    if c.get('grade_numeric') is not None:
+        self_tip_fmv = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • Grade {float(c.get('grade_numeric')):.1f} • FMV v2 {fmv_txt_chart}"
+        self_tip_ask = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • Grade {float(c.get('grade_numeric')):.1f} • Ask v2 {ask_txt_chart}"
+    else:
+        self_tip_fmv = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • FMV v2 {fmv_txt_chart}"
+        self_tip_ask = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • Ask v2 {ask_txt_chart}"
+
+    sold_chart = render_chart(sold_evidence, c.get("grade_numeric"), fmv_for_chart, "#1d4ed8", "Sold comps curve (v2 marker)", "sold", self_tip=self_tip_fmv)
+    active_chart = render_chart(active_evidence, c.get("grade_numeric"), ask_for_chart, "#b45309", "Active/offer curve (v2 marker)", "active", self_tip=self_tip_ask)
+    close_grade_chart = render_recent_close_grade_chart(sold_evidence, c.get("grade_numeric"), "Recent close-grade sold timeline (±0.5)", "sold", self_fmv=fmv_for_chart, self_tip=self_tip_fmv)
+    close_offer_chart = render_recent_close_grade_offers_chart(active_evidence, c.get("grade_numeric"), "Recent close-grade offer timeline (±0.5)", "active", self_ask=ask_for_chart, self_tip=self_tip_ask)
+
     conn2 = get_conn()
     ensure_manual_stage_table(conn2)
     staged = conn2.execute(
