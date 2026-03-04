@@ -2096,7 +2096,7 @@ def _api_offer_index():
     return out
 
 
-def _published_offer_ids(offer_ids: list[str], ttl_minutes: int = 30) -> set[str]:
+def _published_offer_ids(offer_ids: list[str], ttl_minutes: int = 30, max_refresh: int = 20) -> set[str]:
     """Return offerIds currently published on eBay, with local cache to avoid repeated API calls."""
     ids = [str(x) for x in (offer_ids or []) if x]
     if not ids:
@@ -2137,6 +2137,8 @@ def _published_offer_ids(offer_ids: list[str], ttl_minutes: int = 30) -> set[str
             fresh_published.add(oid)
 
     if stale:
+        # Avoid long dashboard stalls on large stale sets.
+        stale = stale[:max_refresh]
         try:
             token = _ebay_refresh_token()
             H = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
