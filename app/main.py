@@ -1418,14 +1418,17 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         active_rows_html = "<tr><td colspan='13'>No active/offer rows yet.</td></tr>"
 
     fmv_txt = fmt_money(c.get('market_price'))
+    ask_txt = fmt_money(priced.get('target_price'))
     if c.get('grade_numeric') is not None:
-        self_tip = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • Grade {float(c.get('grade_numeric')):.1f} • FMV {fmv_txt}"
+        self_tip_fmv = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • Grade {float(c.get('grade_numeric')):.1f} • FMV {fmv_txt}"
+        self_tip_ask = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • Grade {float(c.get('grade_numeric')):.1f} • Ask {ask_txt}"
     else:
-        self_tip = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • FMV {fmv_txt}"
+        self_tip_fmv = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • FMV {fmv_txt}"
+        self_tip_ask = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • Ask {ask_txt}"
 
-    sold_chart = render_chart(sold_evidence, c.get("grade_numeric"), c.get("market_price"), "#1d4ed8", "Sold comps curve", "sold", self_tip=self_tip)
-    active_chart = render_chart(active_evidence, c.get("grade_numeric"), c.get("active_anchor_price"), "#b45309", "Active/offer curve", "active", self_tip=self_tip)
-    close_grade_chart = render_recent_close_grade_chart(sold_evidence, c.get("grade_numeric"), "Recent close-grade sold timeline (±0.5)", "sold", self_fmv=c.get("market_price"), self_tip=self_tip)
+    sold_chart = render_chart(sold_evidence, c.get("grade_numeric"), c.get("market_price"), "#1d4ed8", "Sold comps curve", "sold", self_tip=self_tip_fmv)
+    active_chart = render_chart(active_evidence, c.get("grade_numeric"), c.get("active_anchor_price"), "#b45309", "Active/offer curve", "active", self_tip=self_tip_ask)
+    close_grade_chart = render_recent_close_grade_chart(sold_evidence, c.get("grade_numeric"), "Recent close-grade sold timeline (±0.5)", "sold", self_fmv=c.get("market_price"), self_tip=self_tip_fmv)
 
     today = datetime.now().date()
     close_prices = []
