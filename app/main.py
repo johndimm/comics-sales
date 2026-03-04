@@ -1147,6 +1147,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
                 "price": float(p.get("price")),
                 "comp_id": p.get("comp_id"),
                 "title": p.get("title") or "",
+                "sold_date": p.get("sold_date") or "",
                 "is_raw": comp_is_raw(p),
             }
             for p in points
@@ -1189,7 +1190,8 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             cy = sy(p["price"])
             dot_color = raw_dot_color if p["is_raw"] else slab_dot_color
             raw_label = "RAW" if p["is_raw"] else "SLABBED/UNSPECIFIED"
-            title_text = escape(f"{raw_label} • Grade {p['grade']:.1f} • ${p['price']:.2f} • {p['title'][:120]}")
+            date_txt = p.get("sold_date") or "no date"
+            title_text = escape(f"{raw_label} • Grade {p['grade']:.1f} • ${p['price']:.2f} • {date_txt} • {p['title'][:120]}")
             circles += (
                 f"<circle class='chart-dot' data-table='{table_name}' data-comp-id='{p['comp_id']}' "
                 f"data-tip='{title_text}' "
