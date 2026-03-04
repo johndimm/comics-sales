@@ -1231,7 +1231,10 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
             est_price = slab_est if slab_est is not None else raw_est
             dot_price = est_price if est_price is not None else this_price
             if dot_price is not None:
-                tt = escape(self_tip or f"Your comic • Grade {float(this_grade):.1f} • FMV {fmt_money(this_price)}")
+                if self_tip:
+                    tt = escape(self_tip)
+                else:
+                    tt = escape(f"Your comic • Grade {float(this_grade):.1f} • FMV {fmt_money(this_price)}")
                 this_dot = (
                     f"<circle class='chart-self-dot' data-tip='{tt}' cx='{sx(float(this_grade)):.1f}' cy='{sy(float(dot_price)):.1f}' "
                     f"r='6' fill='#111' style='cursor:pointer;'><title>{tt}</title></circle>"
@@ -1297,8 +1300,8 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
                 continue
             close.append({"date": d, "price": pf, "comp_id": p.get("comp_id"), "title": p.get("title") or ""})
 
-        if len(close) < 3:
-            return f"<div class='muted'>{title}: need at least 3 recent sold comps within ±0.5 grade.</div>"
+        if len(close) < 1:
+            return f"<div class='muted'>{title}: no recent sold comps within ±0.5 grade.</div>"
 
         close.sort(key=lambda x: x["date"])
         w, h, pad = 520, 220, 28
@@ -1414,11 +1417,12 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
     if not active_rows_html:
         active_rows_html = "<tr><td colspan='13'>No active/offer rows yet.</td></tr>"
 
-    self_tip = (
-        f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • "
-        f"Grade {float(c.get('grade_numeric')):.1f}" if c.get('grade_numeric') is not None else
-        f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''}"
-    )
+    fmv_txt = fmt_money(c.get('market_price'))
+    if c.get('grade_numeric') is not None:
+        self_tip = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • Grade {float(c.get('grade_numeric')):.1f} • FMV {fmv_txt}"
+    else:
+        self_tip = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • FMV {fmv_txt}"
+
     sold_chart = render_chart(sold_evidence, c.get("grade_numeric"), c.get("market_price"), "#1d4ed8", "Sold comps curve", "sold", self_tip=self_tip)
     active_chart = render_chart(active_evidence, c.get("grade_numeric"), c.get("active_anchor_price"), "#b45309", "Active/offer curve", "active", self_tip=self_tip)
     close_grade_chart = render_recent_close_grade_chart(sold_evidence, c.get("grade_numeric"), "Recent close-grade sold timeline (±0.5)", "sold", self_fmv=c.get("market_price"), self_tip=self_tip)
