@@ -77,8 +77,9 @@ def median_val(vals):
 
 
 def recency_weight(sold_date: str | None) -> float:
+    # Date is critical for trend-aware FMV; heavily discount undated rows.
     if not sold_date:
-        return 0.20
+        return 0.05
     try:
         dt = datetime.fromisoformat(str(sold_date).replace('Z', '+00:00'))
         if dt.tzinfo is None:

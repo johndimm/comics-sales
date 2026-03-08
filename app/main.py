@@ -106,8 +106,24 @@ def recommend_channel(market_price: float | None, confidence: str | None, is_key
     return "ebay"
 
 
-def compute_trend(prices_desc: list[float]):
-    vals = [float(x) for x in prices_desc if x is not None and x > 0]
+def compute_trend(comp_rows_desc: list[dict]):
+    # Prefer dated sold comps ordered by sold_date desc.
+    dated_vals = []
+    undated_vals = []
+    for r in comp_rows_desc:
+        try:
+            p = float(r.get("price"))
+        except Exception:
+            continue
+        if p <= 0:
+            continue
+        if (r.get("sold_date") or "").strip():
+            dated_vals.append(p)
+        else:
+            undated_vals.append(p)
+
+    # Date is required for reliable trend; only fallback to undated if we would otherwise have no signal.
+    vals = dated_vals if len(dated_vals) >= 8 else (dated_vals + undated_vals)
     if len(vals) < 8:
         return ("insufficient", None)
 
@@ -922,20 +938,23 @@ def decision_queue(
         placeholders = ",".join(["?"] * len(comic_ids))
         sold_rows = conn.execute(
             f"""
-            SELECT comic_id, price, id
+            SELECT comic_id, price, sold_date, id
             FROM market_comps
             WHERE listing_type='sold'
               AND price IS NOT NULL
               AND comic_id IN ({placeholders})
-            ORDER BY comic_id, id DESC
+            ORDER BY comic_id,
+                     (sold_date IS NOT NULL AND TRIM(sold_date) <> '') DESC,
+                     COALESCE(sold_date,'') DESC,
+                     id DESC
             """,
             comic_ids,
         ).fetchall()
         grouped = {}
         for cr in sold_rows:
-            grouped.setdefault(cr["comic_id"], []).append(cr["price"])
-        for cid, prices in grouped.items():
-            trend_map[cid] = compute_trend(prices)
+            grouped.setdefault(cr["comic_id"], []).append(dict(cr))
+        for cid, comp_rows in grouped.items():
+            trend_map[cid] = compute_trend(comp_rows)
 
         all_comp_rows = conn.execute(
             f"""
