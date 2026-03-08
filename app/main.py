@@ -1033,35 +1033,33 @@ def decision_queue(
         sold_n = int(d.get("close_sold_n") or 0)
         active_n = int(d.get("close_active_n") or 0)
 
-        market_v2 = None
-        target_v2 = None
+        market_adj = None
+        target_adj = None
         if market is not None and (sold_med is not None or active_med is not None):
-            # FMV v2: prioritize close-grade sold comps, lightly include active comps.
+            # Prioritize close-grade sold comps, lightly include active comps.
             ws_fmv = 0.75 * min(1.0, sold_n / 10.0) if sold_med is not None else 0.0
             wa_fmv = 0.15 * min(1.0, active_n / 10.0) if active_med is not None else 0.0
             wm_fmv = max(0.0, 1.0 - ws_fmv - wa_fmv)
             blended_fmv = wm_fmv * float(market) + ws_fmv * float(sold_med or 0) + wa_fmv * float(active_med or 0)
-            market_v2 = round(blended_fmv, 2)
+            market_adj = round(blended_fmv, 2)
 
             old_mult = dynamic_ask_multiplier(d)
-            ask_mult_v2 = max(1.10, min(1.18, 1.0 + (old_mult - 1.0) * 0.75))
-            target_v2 = round(float(market_v2) * ask_mult_v2, 2)
+            ask_mult = max(1.10, min(1.18, 1.0 + (old_mult - 1.0) * 0.75))
+            target_adj = round(float(market_adj) * ask_mult, 2)
 
             cap_p75 = d.get("close_active_p75")
             if cap_p75 is not None and active_n >= 8:
-                target_v2 = min(target_v2, round(float(cap_p75) * 1.05, 2))
+                target_adj = min(target_adj, round(float(cap_p75) * 1.05, 2))
 
-            # Ask should not dip below FMV v2, with v2-native floor guard.
-            target_v2 = max(target_v2, round(float(market_v2) * 1.02, 2))
+            # Ask should not dip below adjusted FMV, with floor guard.
+            target_adj = max(target_adj, round(float(market_adj) * 1.02, 2))
 
             conf = str(d.get("confidence") or "").lower()
-            floor_v2 = round(float(market_v2) * (0.92 if conf == "high" else 0.88), 2)
-            target_v2 = max(target_v2, floor_v2)
+            floor_adj = round(float(market_adj) * (0.92 if conf == "high" else 0.88), 2)
+            target_adj = max(target_adj, floor_adj)
 
-        d["market_price"] = round(float(market_v2), 2) if market_v2 is not None else d.get("market_price")
-        d["target_price"] = round(float(target_v2), 2) if target_v2 is not None else d.get("target_price")
-        d["market_price_v2"] = None
-        d["target_price_v2"] = None
+        d["market_price"] = round(float(market_adj), 2) if market_adj is not None else d.get("market_price")
+        d["target_price"] = round(float(target_adj), 2) if target_adj is not None else d.get("target_price")
 
         pics = photo_candidates(d.get("title"), d.get("issue"), d.get("marvel_id"))
         d["thumb_url"] = pick_cover_photo(pics) if pics else None
@@ -1691,7 +1689,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
     if close_grade_fmv is not None and base_market is not None:
         weighted_market = (1.0 - w_close) * float(base_market) + w_close * float(close_grade_fmv)
 
-    # FMV v2 / Ask v2 preview on Evidence page (same blend idea as dashboard).
+    # FMV / Ask preview on Evidence page (same blend idea as dashboard).
     g0 = float(c.get("grade_numeric")) if c.get("grade_numeric") is not None else None
     close_sold_all = []
     close_active_all = []
@@ -1723,38 +1721,38 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
     active_med = _median(close_active_t)
     active_p75 = _quantile(close_active_t, 0.75)
 
-    market_v2 = None
-    target_v2 = None
+    market_adj = None
+    target_adj = None
     if base_market is not None and (sold_med is not None or active_med is not None):
         ws_fmv = 0.75 * min(1.0, sold_n / 10.0) if sold_med is not None else 0.0
         wa_fmv = 0.15 * min(1.0, active_n / 10.0) if active_med is not None else 0.0
         wm_fmv = max(0.0, 1.0 - ws_fmv - wa_fmv)
-        market_v2 = round(wm_fmv * float(base_market) + ws_fmv * float(sold_med or 0) + wa_fmv * float(active_med or 0), 2)
+        market_adj = round(wm_fmv * float(base_market) + ws_fmv * float(sold_med or 0) + wa_fmv * float(active_med or 0), 2)
 
         old_mult = dynamic_ask_multiplier({**c, **priced})
-        ask_mult_v2 = max(1.10, min(1.18, 1.0 + (old_mult - 1.0) * 0.75))
-        target_v2 = round(float(market_v2) * ask_mult_v2, 2)
+        ask_mult = max(1.10, min(1.18, 1.0 + (old_mult - 1.0) * 0.75))
+        target_adj = round(float(market_adj) * ask_mult, 2)
         if active_p75 is not None and active_n >= 8:
-            target_v2 = min(target_v2, round(float(active_p75) * 1.05, 2))
-        target_v2 = max(target_v2, round(float(market_v2) * 1.02, 2))
+            target_adj = min(target_adj, round(float(active_p75) * 1.05, 2))
+        target_adj = max(target_adj, round(float(market_adj) * 1.02, 2))
         conf = str(c.get("confidence") or "").lower()
-        floor_v2 = round(float(market_v2) * (0.92 if conf == "high" else 0.88), 2)
-        target_v2 = max(target_v2, floor_v2)
+        floor_adj = round(float(market_adj) * (0.92 if conf == "high" else 0.88), 2)
+        target_adj = max(target_adj, floor_adj)
 
-    # Rebuild chart overlays using v2 values when available.
-    fmv_for_chart = market_v2 if market_v2 is not None else c.get("market_price")
-    ask_for_chart = target_v2 if target_v2 is not None else priced.get("target_price")
+    # Rebuild chart overlays using adjusted values when available.
+    fmv_for_chart = market_adj if market_adj is not None else c.get("market_price")
+    ask_for_chart = target_adj if target_adj is not None else priced.get("target_price")
     fmv_txt_chart = fmt_money(fmv_for_chart)
     ask_txt_chart = fmt_money(ask_for_chart)
     if c.get('grade_numeric') is not None:
-        self_tip_fmv = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • Grade {float(c.get('grade_numeric')):.1f} • FMV v2 {fmv_txt_chart}"
-        self_tip_ask = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • Grade {float(c.get('grade_numeric')):.1f} • Ask v2 {ask_txt_chart}"
+        self_tip_fmv = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • Grade {float(c.get('grade_numeric')):.1f} • FMV {fmv_txt_chart}"
+        self_tip_ask = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • Grade {float(c.get('grade_numeric')):.1f} • Ask {ask_txt_chart}"
     else:
-        self_tip_fmv = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • FMV v2 {fmv_txt_chart}"
-        self_tip_ask = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • Ask v2 {ask_txt_chart}"
+        self_tip_fmv = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • FMV {fmv_txt_chart}"
+        self_tip_ask = f"Your comic • {c.get('title') or ''} #{c.get('issue') or ''} • Ask {ask_txt_chart}"
 
-    sold_chart = render_chart(sold_evidence, c.get("grade_numeric"), fmv_for_chart, "#1d4ed8", "Sold comps curve (v2 marker)", "sold", self_tip=self_tip_fmv)
-    active_chart = render_chart(active_evidence, c.get("grade_numeric"), ask_for_chart, "#b45309", "Active/offer curve (v2 marker)", "active", self_tip=self_tip_ask)
+    sold_chart = render_chart(sold_evidence, c.get("grade_numeric"), fmv_for_chart, "#1d4ed8", "Sold comps curve", "sold", self_tip=self_tip_fmv)
+    active_chart = render_chart(active_evidence, c.get("grade_numeric"), ask_for_chart, "#b45309", "Active/offer curve", "active", self_tip=self_tip_ask)
     close_grade_chart = render_recent_close_grade_chart(sold_evidence, c.get("grade_numeric"), "Recent close-grade sold timeline (±0.5)", "sold", self_fmv=fmv_for_chart, self_tip=self_tip_fmv)
     close_offer_chart = render_recent_close_grade_offers_chart(active_evidence, c.get("grade_numeric"), "Recent close-grade offer timeline (±0.5)", "active", self_ask=ask_for_chart, self_tip=self_tip_ask)
 
@@ -1827,9 +1825,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         <div class='pill'><b>Universal FMV:</b> {fmt_money(c.get('universal_market_price'))}</div>
         <div class='pill'><b>Qualified FMV:</b> {fmt_money(c.get('qualified_market_price'))}</div>
         <div class='pill'><b>Applied FMV:</b> {fmt_money(c.get('market_price'))}</div>
-        <div class='pill'><b>FMV v2 (preview):</b> {fmt_money(market_v2)}</div>
         <div class='pill'><b>Suggested eBay Ask:</b> {fmt_money(priced.get('target_price'))}</div>
-        <div class='pill'><b>Ask v2 (preview):</b> {fmt_money(target_v2)}</div>
         <div class='pill'><b>Min Accept (floor):</b> {fmt_money(priced.get('floor_price'))}</div>
         <div class='pill'><b>Active Ask Anchor:</b> {fmt_money(c.get('active_anchor_price'))}</div>
         <div class='pill'><b>Sold rows:</b> {payload.get('sold_count', 0)}</div><div class='pill'><b>Active rows:</b> {payload.get('active_count', 0)}</div>
@@ -1843,7 +1839,7 @@ def comic_evidence_page(comic_id: int, msg: str = ""):
         blend weight = <b>{round(w_close*100)}%</b>
         {f"→ weighted FMV <b>{fmt_money(weighted_market)}</b>" if weighted_market is not None else ""}.
         <div class='muted'>Rule: at 10+ close-grade recent comps, this class effectively determines FMV.</div>
-        <div class='muted'>v2 preview uses close-grade sold n={sold_n}, active n={active_n}, trimmed medians sold={fmt_money(sold_med)}, active={fmt_money(active_med)}.</div>
+        <div class='muted'>Uses close-grade sold n={sold_n}, active n={active_n}, trimmed medians sold={fmt_money(sold_med)}, active={fmt_money(active_med)}.</div>
       </div>
 
       <details style='margin:8px 0 12px; border:1px solid #ddd; border-radius:8px; background:#fff; padding:8px 10px;'>
