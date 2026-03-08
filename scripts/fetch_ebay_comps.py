@@ -521,6 +521,7 @@ def fetch_items_finding_completed(query: str, limit: int = 50):
                 "itemWebUrl": item_url,
                 "itemEndDate": (listing_info.get("endTime") or [None])[0],
                 "listingTypeRaw": (listing_info.get("listingType") or [None])[0],
+                "sellingStateRaw": (selling_status.get("sellingState") or [None])[0],
                 "price": {"value": price_value},
                 "shippingOptions": [{"shippingCost": {"value": shipping_value}}] if shipping_value is not None else [],
                 "sellerUsername": (seller_info.get("sellerUserName") or [None])[0],
@@ -728,11 +729,19 @@ def upsert_api_comps(
             raw["target_grade_numeric"] = t["grade_numeric"]
             raw["match_score"] = score
 
-            # Sold-date provenance/precision note for downstream pricing interpretation.
+            # Finding API can include ended fixed-price listings that are noisy for true sold comps.
+            # Keep auctions by default, and only keep fixed-price when explicit sold state is present.
             if listing_type == "sold" and (item.get("_source_api") == "finding" or api_source == "finding"):
-                raw["sold_date_source"] = "listingInfo.endTime"
                 lt = (item.get("listingTypeRaw") or "").strip().lower()
-                if "auction" in lt:
+                ss = (item.get("sellingStateRaw") or "").strip().lower()
+                is_auction = "auction" in lt
+                has_explicit_sale_state = any(tok in ss for tok in ("endedwithsales", "ended_with_sales", "sold"))
+                if not is_auction and not has_explicit_sale_state:
+                    return
+
+                raw["sold_date_source"] = "listingInfo.endTime"
+                raw["sold_signal"] = "auction_end" if is_auction else "selling_state"
+                if is_auction:
                     raw["sold_date_precision"] = "high"
                 else:
                     raw["sold_date_precision"] = "low"
