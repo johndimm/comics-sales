@@ -1039,8 +1039,10 @@ def decision_queue(
             floor_v2 = round(float(market_v2) * (0.92 if conf == "high" else 0.88), 2)
             target_v2 = max(target_v2, floor_v2)
 
-        d["market_price_v2"] = round(float(market_v2), 2) if market_v2 is not None else None
-        d["target_price_v2"] = round(float(target_v2), 2) if target_v2 is not None else None
+        d["market_price"] = round(float(market_v2), 2) if market_v2 is not None else d.get("market_price")
+        d["target_price"] = round(float(target_v2), 2) if target_v2 is not None else d.get("target_price")
+        d["market_price_v2"] = None
+        d["target_price_v2"] = None
 
         pics = photo_candidates(d.get("title"), d.get("issue"), d.get("marvel_id"))
         d["thumb_url"] = pick_cover_photo(pics) if pics else None
@@ -3641,7 +3643,6 @@ def dashboard():
           <select id='range_col'>
             <option value=''>-- none --</option>
             <option value='market_price'>market</option>
-            <option value='market_price_v2'>market_v2</option>
             <option value='universal_market_price'>universal_fmv</option>
             <option value='qualified_market_price'>qualified_fmv</option>
             <option value='grade_numeric'>grade</option>
@@ -3651,7 +3652,6 @@ def dashboard():
             <option value='slab_lift_pct'>lift_pct</option>
             <option value='anchor_price'>anchor</option>
             <option value='target_price'>target</option>
-            <option value='target_price_v2'>target_v2</option>
             <option value='floor_price'>floor</option>
             <option value='trend_pct'>trend_pct</option>
           </select>
@@ -3692,8 +3692,8 @@ def dashboard():
       </div>
       <div id='table-wrap' class='table-wrap'>
       <table>
-        <thead><tr><th>Photo</th><th>Title <a class='sort' href="#" onclick="setSort('title','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('title','desc');return false;">▼</a></th><th>Issue <a class='sort' href="#" onclick="setSort('issue','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('issue','desc');return false;">▼</a></th><th>Evidence</th><th>Listing</th><th>Ebay</th><th>Listed?</th><th>Class <a class='sort' href="#" onclick="setSort('grade_class','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('grade_class','desc');return false;">▼</a></th><th>Grade <a class='sort' href="#" onclick="setSort('grade_numeric','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('grade_numeric','desc');return false;">▼</a></th><th>Universal FMV <a class='sort' href="#" onclick="setSort('universal_market_price','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('universal_market_price','desc');return false;">▼</a></th><th>Qualified FMV <a class='sort' href="#" onclick="setSort('qualified_market_price','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('qualified_market_price','desc');return false;">▼</a></th><th>Market <a class='sort' href="#" onclick="setSort('market_price','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('market_price','desc');return false;">▼</a></th><th>FMV v2 <a class='sort' href="#" onclick="setSort('market_price_v2','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('market_price_v2','desc');return false;">▼</a></th><th>Ask <a class='sort' href="#" onclick="setSort('target_price','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('target_price','desc');return false;">▼</a></th><th>Ask v2 <a class='sort' href="#" onclick="setSort('target_price_v2','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('target_price_v2','desc');return false;">▼</a></th><th>Net Raw <a class='sort' href="#" onclick="setSort('net_raw','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('net_raw','desc');return false;">▼</a></th><th>Net Slabbed <a class='sort' href="#" onclick="setSort('net_slabbed','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('net_slabbed','desc');return false;">▼</a></th><th>Slab Lift <a class='sort' href="#" onclick="setSort('slab_lift','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('slab_lift','desc');return false;">▼</a></th><th>Lift % <a class='sort' href="#" onclick="setSort('slab_lift_pct','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('slab_lift_pct','desc');return false;">▼</a></th><th>Trend <a class='sort' href="#" onclick="setSort('trend_pct','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('trend_pct','desc');return false;">▼</a></th><th>Anchor</th><th>Floor</th><th>Qualified</th><th>Action</th></tr></thead>
-        <tbody id='rows'><tr><td colspan='25'>Loading...</td></tr></tbody>
+        <thead><tr><th>Photo</th><th>Title <a class='sort' href="#" onclick="setSort('title','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('title','desc');return false;">▼</a></th><th>Issue <a class='sort' href="#" onclick="setSort('issue','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('issue','desc');return false;">▼</a></th><th>Evidence</th><th>Listing</th><th>Ebay</th><th>Listed?</th><th>Class <a class='sort' href="#" onclick="setSort('grade_class','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('grade_class','desc');return false;">▼</a></th><th>Grade <a class='sort' href="#" onclick="setSort('grade_numeric','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('grade_numeric','desc');return false;">▼</a></th><th>Universal FMV <a class='sort' href="#" onclick="setSort('universal_market_price','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('universal_market_price','desc');return false;">▼</a></th><th>Qualified FMV <a class='sort' href="#" onclick="setSort('qualified_market_price','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('qualified_market_price','desc');return false;">▼</a></th><th>Market <a class='sort' href="#" onclick="setSort('market_price','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('market_price','desc');return false;">▼</a></th><th>Ask <a class='sort' href="#" onclick="setSort('target_price','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('target_price','desc');return false;">▼</a></th><th>Net Raw <a class='sort' href="#" onclick="setSort('net_raw','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('net_raw','desc');return false;">▼</a></th><th>Net Slabbed <a class='sort' href="#" onclick="setSort('net_slabbed','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('net_slabbed','desc');return false;">▼</a></th><th>Slab Lift <a class='sort' href="#" onclick="setSort('slab_lift','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('slab_lift','desc');return false;">▼</a></th><th>Lift % <a class='sort' href="#" onclick="setSort('slab_lift_pct','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('slab_lift_pct','desc');return false;">▼</a></th><th>Trend <a class='sort' href="#" onclick="setSort('trend_pct','asc');return false;">▲</a><a class='sort' href="#" onclick="setSort('trend_pct','desc');return false;">▼</a></th><th>Anchor</th><th>Floor</th><th>Qualified</th><th>Action</th></tr></thead>
+        <tbody id='rows'><tr><td colspan='23'>Loading...</td></tr></tbody>
       </table>
       </div>
       <div class='scroll-controls' style='position:static; margin-top:8px;'>
@@ -4028,7 +4028,7 @@ def dashboard():
           let data = await res.json();
           if (!Array.isArray(data)) {{
             const body = document.getElementById('rows');
-            body.innerHTML = `<tr><td colspan='25'>API error: ${{JSON.stringify(data)}}</td></tr>`;
+            body.innerHTML = `<tr><td colspan='23'>API error: ${{JSON.stringify(data)}}</td></tr>`;
             return;
           }}
           lastLoadedData = data.slice();
@@ -4040,7 +4040,7 @@ def dashboard():
           if (summary) summary.textContent = `Selection FMV total: $${{totalFmv.toFixed(2)}} · ${{data.length}} book${{data.length===1?'':'s'}}`;
           const body = document.getElementById('rows');
           if (!data.length) {{
-            body.innerHTML = "<tr><td colspan='25'>No rows</td></tr>";
+            body.innerHTML = "<tr><td colspan='23'>No rows</td></tr>";
             return;
           }}
           body.innerHTML = data.map(r => `
@@ -4057,9 +4057,7 @@ def dashboard():
               <td>${{r.universal_market_price!=null?('$'+Number(r.universal_market_price).toFixed(2)):''}}</td>
               <td>${{(r.qualified_flag && r.qualified_market_price!=null)?('$'+Number(r.qualified_market_price).toFixed(2)):''}}</td>
               <td>${{r.market_price!=null?('$'+Number(r.market_price).toFixed(2)):''}}</td>
-              <td>${{r.market_price_v2!=null?('$'+Number(r.market_price_v2).toFixed(2)):''}}</td>
               <td><b>${{r.target_price!=null?('$'+Number(r.target_price).toFixed(2)):''}}</b></td>
-              <td><b>${{r.target_price_v2!=null?('$'+Number(r.target_price_v2).toFixed(2)):''}}</b></td>
               <td>${{r.net_raw!=null?('$'+Number(r.net_raw).toFixed(2)):''}}</td>
               <td>${{r.net_slabbed!=null?('$'+Number(r.net_slabbed).toFixed(2)):''}}</td>
               <td>${{r.slab_lift!=null?('$'+Number(r.slab_lift).toFixed(2)):''}}</td>
