@@ -4071,7 +4071,7 @@ def dashboard():
               <td>${{r.grade_numeric??''}}</td>
               <td>${{r.universal_market_price!=null?('$'+Number(r.universal_market_price).toFixed(2)):''}}</td>
               <td>${{(r.qualified_flag && r.qualified_market_price!=null)?('$'+Number(r.qualified_market_price).toFixed(2)):''}}</td>
-              <td>${{r.market_price!=null?('$'+Number(r.market_price).toFixed(2)):''}}</td>
+              <td>${{r.market_price!=null?('$'+Number(r.market_price).toFixed(2))+(r.confidence==='active_only'?' <span title="No sold comps — estimated from active listings" style="font-size:10px;color:#b45309;background:#fef3c7;border-radius:4px;padding:1px 4px">~est</span>':''):''}}</td>
               <td><b>${{r.target_price!=null?('$'+Number(r.target_price).toFixed(2)):''}}</b></td>
               <td>${{r.net_raw!=null?('$'+Number(r.net_raw).toFixed(2)):''}}</td>
               <td>${{r.net_slabbed!=null?('$'+Number(r.net_slabbed).toFixed(2)):''}}</td>

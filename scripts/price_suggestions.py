@@ -176,8 +176,79 @@ def main():
         # Keep all sold evidence rows (deduped), any grade.
         prices = [r["price"] for r in rows if r["price"] and r["price"] > 0]
         if not prices:
+            # No sold comps — fall back to close-grade active listings as a rough FMV proxy.
+            # This gives a working estimate while real sold data is sourced.
+            active_close = cur.execute(
+                """
+                SELECT price FROM market_comps
+                WHERE comic_id = ?
+                  AND listing_type = 'active'
+                  AND price IS NOT NULL
+                  AND price > 0
+                  AND (
+                    ? IS NULL
+                    OR (grade_numeric IS NOT NULL AND ABS(grade_numeric - ?) <= 1.0)
+                  )
+                ORDER BY COALESCE(match_score, 0) DESC
+                LIMIT 30
+                """,
+                (c["id"], c["grade_numeric"], c["grade_numeric"]),
+            ).fetchall()
+            active_fallback_prices = [r["price"] for r in active_close if r["price"] and r["price"] > 0]
+            if not active_fallback_prices:
+                cur.execute("DELETE FROM price_suggestion_evidence WHERE comic_id = ?", (c["id"],))
+                cur.execute("DELETE FROM price_suggestions WHERE comic_id = ?", (c["id"],))
+                continue
+
+            # Use 25th-percentile of close-grade active prices as conservative FMV proxy
+            # (active asks skew high; 25th percentile is closer to actual clearing price).
+            sorted_active = sorted(float(p) for p in active_fallback_prices)
+            q25_idx = max(0, int(len(sorted_active) * 0.25) - 1)
+            active_fmv = round(sorted_active[q25_idx], 2)
+
+            active_all_prices = [r["price"] for r in cur.execute(
+                "SELECT price FROM market_comps WHERE comic_id=? AND listing_type='active' AND price IS NOT NULL AND price > 0",
+                (c["id"],),
+            ).fetchall() if r["price"] and r["price"] > 0]
+            active_anchor = round(float(median(active_all_prices)), 2) if active_all_prices else None
+
+            qual_mult = 0.6 if c["qualified_flag"] else 1.0
+            cur.execute(
+                """
+                INSERT INTO price_suggestions (
+                  comic_id, quick_sale, market_price, premium_price,
+                  universal_market_price, qualified_market_price,
+                  active_anchor_price, active_count,
+                  confidence, basis_count, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(comic_id) DO UPDATE SET
+                  quick_sale=excluded.quick_sale,
+                  market_price=excluded.market_price,
+                  premium_price=excluded.premium_price,
+                  universal_market_price=excluded.universal_market_price,
+                  qualified_market_price=excluded.qualified_market_price,
+                  active_anchor_price=excluded.active_anchor_price,
+                  active_count=excluded.active_count,
+                  confidence=excluded.confidence,
+                  basis_count=excluded.basis_count,
+                  updated_at=CURRENT_TIMESTAMP
+                """,
+                (
+                    c["id"],
+                    round(active_fmv * 0.9 * qual_mult, 2),
+                    round(active_fmv * qual_mult, 2),
+                    round(active_fmv * 1.08 * qual_mult, 2),
+                    round(active_fmv, 2),
+                    round(active_fmv * 0.6, 2),
+                    active_anchor,
+                    len(active_all_prices),
+                    "active_only",
+                    0,
+                ),
+            )
             cur.execute("DELETE FROM price_suggestion_evidence WHERE comic_id = ?", (c["id"],))
-            cur.execute("DELETE FROM price_suggestions WHERE comic_id = ?", (c["id"],))
+            upserts += 1
             continue
 
         active_rows = cur.execute(
